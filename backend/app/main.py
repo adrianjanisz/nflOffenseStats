@@ -54,11 +54,15 @@ def status(season: int = config.DEFAULT_SEASON):
         """,
         [season],
     )
+    week, next_opens = matchups.current_week(season)
     return {
         "season": season,
         "default_season": config.DEFAULT_SEASON,
         "latest_week": common.latest_week(season),
         "next_week": matchups.next_week(season),
+        # The only week the app offers; the following week opens on Tuesday.
+        "current_week": week,
+        "next_week_opens": next_opens.isoformat() if next_opens else None,
         "ingest_running": run_all.is_running(),
         "sources": records(runs.astype({"last_success": str})) if not runs.empty else [],
     }
@@ -109,7 +113,7 @@ def get_redzone_players(season: int = config.DEFAULT_SEASON, team: str | None = 
 @app.get("/api/matchups")
 def get_matchups(season: int = config.DEFAULT_SEASON, week: int | None = None, pos: Pos = "RB",
                  last_n: int | None = Query(None, ge=1, le=18), recent_n: int = Query(4, ge=1, le=18)):
-    week = week or matchups.next_week(season)
+    week = week or matchups.current_week(season)[0]
     return {"season": season, "week": week, "pos": pos,
             "score_components": matchups.SCORE_COMPONENTS,
             "rows": matchups.matchups(season, week, pos, last_n, recent_n)}
@@ -118,5 +122,5 @@ def get_matchups(season: int = config.DEFAULT_SEASON, week: int | None = None, p
 @app.get("/api/headtohead")
 def get_head_to_head(season: int = config.DEFAULT_SEASON, week: int | None = None, game_id: str | None = None,
                      last_n: int | None = Query(None, ge=1, le=18), recent_n: int = Query(4, ge=1, le=18)):
-    week = week or matchups.next_week(season)
+    week = week or matchups.current_week(season)[0]
     return headtohead.head_to_head(season, week, game_id, last_n, recent_n)

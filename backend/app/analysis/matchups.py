@@ -2,24 +2,30 @@
 
 All stats come from games *before* the selected week, so the view works as a preview of that week.
 
-Matchup score (0-100): average league percentile of the components below; higher = better for the offense's
-players at that position. It is intentionally simple and transparent; see `SCORE_COMPONENTS`.
+Matchup score (0-100): weighted average of percentiles; higher = better for the offense's players at that
+position. Weights follow a backtest of 2026 weeks 3-8: Vegas and what the offense itself produces predicted
+weekly fantasy points best; what a defense "allows" was much weaker (and is opponent-adjusted here).
+Team stats are ranked against all 32 teams, and the implied total against every implied total this season,
+so a score means the same thing whichever games are on the slate.
 """
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
 import numpy as np
 import pandas as pd
 
-from .. import db
+from .. import config, db
 from . import fpa, redzone
+from .common import rank_desc
 
-SCORE_COMPONENTS = [
-    "opp_fpa_pg",                  # defense's season fantasy points allowed to the position
-    "opp_fpa_recent_pg",           # same, last N games
-    "opp_pos_rz_opps_allowed_pg",  # red zone opportunities the defense allows to the position
-    "opp_rz_drives_allowed_pg",    # red zone drives the defense allows
-    "team_pos_rz_opps_pg",         # red zone opportunities the offense gives the position
-    "team_rz_drives_pg",           # red zone drives the offense creates
-    "implied_pts",                 # Vegas implied team total (when available)
-]
+SCORE_WEIGHTS = {
+    "implied_pts": 0.35,               # Vegas implied team total
+    "team_pos_fp_pg": 0.30,            # fantasy points the offense's own players score at the position
+    "team_pos_rz_opps_pg": 0.15,       # red zone usage the offense gives the position
+    "opp_fpa_adj_pg": 0.10,            # defense's fantasy points allowed to the position, opponent-adjusted
+    "opp_rz_drives_allowed_pg": 0.10,  # red zone drives the defense allows
+}
+SCORE_COMPONENTS = list(SCORE_WEIGHTS)
 
 
 def schedule(season: int, week: int | None = None) -> pd.DataFrame:
@@ -42,8 +48,69 @@ def next_week(season: int) -> int:
     return int(unplayed["week"].min()) if not unplayed.empty else int(s["week"].max())
 
 
+def _next_tuesday_after(d: date) -> date:
+    return d + timedelta(days=(1 - d.weekday()) % 7 or 7)  # weekday(): Monday 0, Tuesday 1
+
+
+def _week_rollovers(season: int) -> list[tuple[int, date | None]] | None:
+    """[(week, date the following week opens)], or None if the schedule has no game dates.
+
+    A week stays open through the Monday after its last game; the next week opens on Tuesday
+    (or on its first game day, if a game comes before that Tuesday).
+    """
+    s = schedule(season)
+    if s.empty or s["gameday"].isna().any():
+        return None
+    days = s.groupby("week")["gameday"].agg(["min", "max"]).sort_index()
+    weeks = [int(w) for w in days.index]
+    out = []
+    for i, w in enumerate(weeks):
+        opens = _next_tuesday_after(date.fromisoformat(str(days.at[w, "max"])[:10]))
+        if i + 1 < len(weeks):
+            opens = min(opens, date.fromisoformat(str(days.at[weeks[i + 1], "min"])[:10]))
+            out.append((w, opens))
+        else:
+            out.append((w, None))  # last week of the season
+    return out
+
+
+def current_week(season: int, today: date | None = None) -> tuple[int, date | None]:
+    """The one week the app lets you pick, and the date the following week opens (None if none).
+
+    This keeps the app on the week that has Vegas lines; later weeks don't have them yet.
+    """
+    today = today or datetime.now(ZoneInfo(config.TIMEZONE)).date()
+    rollovers = _week_rollovers(season)
+    if rollovers is None:  # no game dates: first week that still has unplayed games
+        return next_week(season), None
+    for week, opens in rollovers:
+        if opens is None or today < opens:
+            return week, opens
+    return rollovers[-1][0], None
+
+
 def _pct(s: pd.Series) -> pd.Series:
     return s.rank(pct=True)
+
+
+def _implied(total, spread, home: bool):
+    """Vegas implied points. spread_line > 0 means the home team is favored."""
+    if pd.isna(total) or pd.isna(spread):
+        return None
+    return (total + spread) / 2 if home else (total - spread) / 2
+
+
+def _implied_percentile(season: int, values: pd.Series) -> pd.Series:
+    """Percentile of each implied total among every implied total this season (both teams, all weeks)."""
+    s = schedule(season).dropna(subset=["total_line", "spread_line"])
+    ref = np.sort(np.concatenate([((s["total_line"] + s["spread_line"]) / 2).to_numpy(),
+                                  ((s["total_line"] - s["spread_line"]) / 2).to_numpy()]))
+    v = pd.to_numeric(values, errors="coerce")
+    if not len(ref):
+        return pd.Series(np.nan, index=values.index)
+    # midpoint of "share below" and "share at or below", same convention as rank(pct=True)
+    pct = (np.searchsorted(ref, v.fillna(0), "left") + np.searchsorted(ref, v.fillna(0), "right")) / 2 / len(ref)
+    return pd.Series(np.where(v.isna(), np.nan, pct), index=values.index)
 
 
 def redzone_tables(season: int, week: int, last_n: int | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -66,9 +133,7 @@ def matchups(season: int, week: int, pos: str, last_n: int | None = None, recent
     for _, g in games.iterrows():
         total, spread = g["total_line"], g["spread_line"]  # spread_line > 0 means home favored
         for team, opp, home in ((g["home_team"], g["away_team"], True), (g["away_team"], g["home_team"], False)):
-            implied = None
-            if pd.notna(total) and pd.notna(spread):
-                implied = (total + spread) / 2 if home else (total - spread) / 2
+            implied = _implied(total, spread, home)
             rows.append({
                 "game_id": g["game_id"], "gameday": g["gameday"], "gametime": g["gametime"],
                 "team": team, "opp": opp, "home": home,
@@ -103,31 +168,33 @@ def matchups(season: int, week: int, pos: str, last_n: int | None = None, recent
                 .rename(columns=lambda c: "opp" if c == "team" else f"opp_{c}"),
                 on="opp", how="left")
 
-        # League-wide percentiles (all 32 teams, not only this week's slate) for the score.
+        prod = fpa.position_production(season, pos, through).set_index("team")
+        if not prod.empty:
+            out["team_pos_fp_pg"] = out["team"].map(prod["off_fp_pg"])
+            out["opp_fpa_adj_pg"] = out["opp"].map(prod["def_fpa_adj_pg"])
+            out["opp_fpa_adj_rank"] = out["opp"].map(rank_desc(prod["def_fpa_adj_pg"]))
+
+        # Percentiles: team stats vs all 32 teams; the implied total vs every implied total this season.
         pct = pd.DataFrame(index=out.index)
-        lookups = {
-            "opp_fpa_pg": (f, "team", "fpa_pg", "opp"),
-            "opp_fpa_recent_pg": (f, "team", "fpa_recent_pg", "opp"),
-        }
+        lookups = {}
+        if not prod.empty:
+            lookups["team_pos_fp_pg"] = (prod["off_fp_pg"], "team")
+            lookups["opp_fpa_adj_pg"] = (prod["def_fpa_adj_pg"], "opp")
         if not off.empty:
-            lookups.update({
-                "opp_pos_rz_opps_allowed_pg": (dfn.assign(v=redzone.position_rz_opps(dfn, pos)), "team", "v", "opp"),
-                "opp_rz_drives_allowed_pg": (dfn, "team", "rz_drives_pg", "opp"),
-                "team_pos_rz_opps_pg": (off.assign(v=redzone.position_rz_opps(off, pos)), "team", "v", "team"),
-                "team_rz_drives_pg": (off, "team", "rz_drives_pg", "team"),
-            })
-        for name, (src, key, col, side) in lookups.items():
-            if src is None or src.empty:
-                continue
-            pct[name] = out[side].map(src.set_index(key)[col].pipe(_pct))
-        if out["implied_pts"].notna().any():
-            pct["implied_pts"] = _pct(out["implied_pts"].astype(float))
-        if not pct.empty:
-            out["score"] = (pct.mean(axis=1, skipna=True) * 100).round(1)
-            out["score_parts"] = [
-                {k: (None if pd.isna(v) else round(float(v) * 100, 1)) for k, v in r.items()}
-                for r in pct.to_dict("records")
-            ]
+            lookups["team_pos_rz_opps_pg"] = (redzone.position_rz_opps(off.set_index("team"), pos), "team")
+            lookups["opp_rz_drives_allowed_pg"] = (dfn.set_index("team")["rz_drives_pg"], "opp")
+        for name, (series, side) in lookups.items():
+            pct[name] = out[side].map(_pct(series))
+        pct["implied_pts"] = _implied_percentile(season, out["implied_pts"])
+        pct = pct[[c for c in SCORE_COMPONENTS if c in pct]]
+        weights = pd.Series(SCORE_WEIGHTS)[pct.columns]
+        total_w = pct.notna().mul(weights, axis=1).sum(axis=1)
+        score = pct.fillna(0).mul(weights, axis=1).sum(axis=1) / total_w.where(total_w > 0)
+        out["score"] = (score * 100).round(1)
+        out["score_parts"] = [
+            {k: (None if pd.isna(v) else round(float(v) * 100, 1)) for k, v in r.items()}
+            for r in pct.to_dict("records")
+        ]
 
     yahoo = fpa.yahoo_fpa(season, pos, "average")
     if not yahoo.empty:

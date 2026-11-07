@@ -44,7 +44,27 @@ export const WINDOW_OPTIONS = [
   { value: "5", label: "Last 5" },
 ];
 
-export const WEEKS = Array.from({ length: 18 }, (_, i) => ({ value: String(i + 1), label: `Week ${i + 1}` }));
+/**
+ * The week isn't selectable: the app always shows the current NFL week (the only one with Vegas lines),
+ * and the next week opens on Tuesday.
+ */
+export function WeekLabel({ status }) {
+  const week = status?.current_week;
+  let opens = null;
+  if (status?.next_week_opens) {
+    const d = new Date(`${status.next_week_opens}T12:00:00`);
+    opens = d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  }
+  return (
+    <div className="control">
+      <span className="control-label">Week</span>
+      <div className="week-label" title="Only the current week is available: later weeks don't have Vegas lines yet">
+        <b>{week ? `Week ${week}` : "–"}</b>
+        {opens && <span className="muted small">Week {week + 1} opens {opens}</span>}
+      </div>
+    </div>
+  );
+}
 
 export function Status({ loading, error }) {
   if (error) return <div className="notice error">Couldn't load data: {String(error.message || error)}</div>;

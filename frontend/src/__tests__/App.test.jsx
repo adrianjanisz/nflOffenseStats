@@ -24,12 +24,31 @@ test("opens on Head-to-Head with logos on the outside of each team", async () =>
   expect(screen.getByText("BUF Runner")).toBeTruthy();
 
   const outlook = screen.getByRole("heading", { name: "Anytime TD Outlook" }).closest(".td-outlook");
-  expect(within(outlook).getByText("Top Scorer")).toBeTruthy();
+  expect(within(outlook).getAllByText("Top Scorer")).toHaveLength(2); // ranked + on the injury list
   expect(within(outlook).getByText("61%")).toBeTruthy();
   expect(within(outlook).getByText(/2\.9 projected TDs/)).toBeTruthy();
+  expect(within(outlook).getAllByText("Q")[0].getAttribute("title")).toBe("Questionable (Ankle)");
+
+  // Players who are out are listed under the ranking, not in it.
+  const injuryTable = within(outlook).getByText("Hurt Receiver").closest("table");
+  expect(within(injuryTable).getByText(/Out · not in ranking/)).toBeTruthy();
+  expect(within(injuryTable).getByText(/Questionable · still ranked/)).toBeTruthy();
+  expect(within(injuryTable).getByText("Hamstring")).toBeTruthy();
   expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(
     expect.arrayContaining(["Head-to-Head", "Matchups", "Red Zone"])
   );
+});
+
+test("only the current week is offered", async () => {
+  const fetchMock = mockApi({ status: STATUS, headtohead: h2hPayload() });
+  render(<App />);
+  await screen.findByText("BUF", { selector: ".gh-abbr" });
+
+  expect(screen.getByText("Week 10")).toBeTruthy();
+  expect(screen.getByText(/Week 11 opens/)).toBeTruthy();
+  expect(screen.queryByRole("combobox", { name: "Week" })).toBeNull(); // no week picker
+  const h2hCalls = fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith("/api/headtohead"));
+  expect(h2hCalls.at(-1)).toContain("week=10");
 });
 
 test("picking another game requests it and maps ESPN logo codes", async () => {

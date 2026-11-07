@@ -1,4 +1,5 @@
 """Red zone and FPA logic on the hand-built 2099 season (see factories.py)."""
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -84,15 +85,89 @@ def test_week_one_has_schedule_but_no_stats():
     assert all("score" not in r and "team_rz_drives_pg" not in r for r in rows)
 
 
-def test_td_outlook_splits_team_tds_across_players():
-    from app.analysis import headtohead
+def test_td_outlook_team_totals_and_player_split():
+    from app.analysis import headtohead, tdscorers
     o = headtohead.head_to_head(SEASON, 2, "G2")["td_outlook"]
-    aaa = next(t for t in o["teams"] if t["team"] == "AAA")
-    assert aaa["exp_tds"] > 0
-    players = [p for p in o["players"] if p["team"] == "AAA"]
-    # Red zone and yards shares each add up to 1, so player projections add up to the team's.
-    assert sum(p["exp_tds"] for p in players) == pytest.approx(aaa["exp_tds"], abs=0.01)
-    assert players[0]["player_id"] == "RB1"
+    teams = {t["team"]: t for t in o["teams"]}
+    # Vegas sets the total: implied points x league TDs per point (1 offensive TD in 7 points so far).
+    assert teams["AAA"]["source"] == "vegas" and teams["AAA"]["exp_tds"] == pytest.approx(21 / 7, abs=0.01)
+    assert teams["BBB"]["exp_tds"] == pytest.approx(24 / 7, abs=0.01)
+
+    # Undo the pull toward the position average: what's left splits the team total exactly.
+    k = tdscorers.PLAYER_SHRINK
+    pos_lam = {p: -np.log(1 - r) for p, r in o["league"]["pos_td_rate"].items()}
+    aaa = [p for p in o["players"] if p["team"] == "AAA"]
+    raw = sum((p["exp_tds"] - k * pos_lam[p["position"]]) / (1 - k) for p in aaa)
+    assert raw == pytest.approx(teams["AAA"]["exp_tds"], abs=0.01)
+    assert aaa[0]["player_id"] == "RB1"
     probs = [p["td_prob"] for p in o["players"]]
     assert probs == sorted(probs, reverse=True) and all(0 < p < 1 for p in probs)
     assert headtohead.head_to_head(SEASON, 1)["td_outlook"] is None  # no earlier games
+
+
+def test_td_outlook_injuries():
+    from app.analysis import headtohead
+    o = headtohead.head_to_head(SEASON, 2, "G2")["td_outlook"]
+    ranked = {p["player_id"]: p for p in o["players"]}
+    listed = {p["player_id"]: p for p in o["injuries"]}
+
+    assert "WR1" not in ranked                                      # Out: removed...
+    assert listed["WR1"]["status"] == "Out" and listed["WR1"]["excluded"]
+    assert listed["WR1"]["injury"] == "Hamstring" and listed["WR1"]["usual_yard_share"] > 0
+    aaa = [p for p in o["players"] if p["team"] == "AAA"]
+    assert sum(p["yard_share"] for p in aaa) == pytest.approx(1.0)  # ...and his work goes to teammates
+
+    assert ranked["RB1"]["status"] == "Questionable"               # Questionable: still ranked, flagged
+    assert listed["RB1"]["excluded"] is False
+
+    assert "RB2" not in ranked and listed["RB2"]["status"] == "Reserve/IR"  # from the weekly roster
+    assert [p["excluded"] for p in o["injuries"]] == sorted((p["excluded"] for p in o["injuries"]), reverse=True)
+
+
+def test_team_with_no_red_zone_plays():
+    """Regression: a team with zero red zone plays in the window used to crash Head-to-Head."""
+    rows = [{"season": 2097, "season_type": "REG", "week": 1, "game_id": "Z1", "posteam": t, "defteam": o,
+             "fixed_drive": 1, "yardline_100": yl, "play_type": "run", "rush_attempt": 1,
+             "rusher_player_id": f"{t}-RB", "rusher_player_name": f"{t} Rb"}
+            for t, o, yl in (("ZZZ", "YYY", 60), ("YYY", "ZZZ", 10))]
+    db.replace_season("pbp", 2097, pd.DataFrame(rows))
+    p = redzone.player_redzone(2097, "ZZZ")
+    assert p.empty and "rz_opp_share" in p.columns
+    assert redzone.player_redzone(2097, "YYY")["rz_att"].tolist() == [1]
+    off = redzone.team_redzone(2097, "offense").set_index("team")
+    assert off.loc["ZZZ", "rz_drives"] == 0 and off.loc["YYY", "rz_drives"] == 1
+
+
+def test_fpa_allowed_is_adjusted_for_offenses_faced():
+    """A, B, C play each other once. B and C both allow 20 RB points a game, but B faced the best offense."""
+    games = [("G1", 1, "A", "B", 20, 10), ("G2", 2, "A", "C", 30, 10), ("G3", 3, "B", "C", 10, 20)]
+    pbp, pw = [], []
+    for gid, wk, t1, t2, pts1, pts2 in games:
+        for off, dfn, pts in ((t1, t2, pts1), (t2, t1, pts2)):
+            pbp.append({"season": 2096, "season_type": "REG", "week": wk, "game_id": gid, "posteam": off, "defteam": dfn})
+            pw.append({"player_id": f"{off}-RB", "position": "RB", "season": 2096, "week": wk, "season_type": "REG",
+                       "game_id": gid, "team": off, "opponent_team": dfn, "rushing_yards": pts * 10})
+    db.replace_season("pbp", 2096, pd.DataFrame(pbp))
+    db.replace_season("player_week", 2096, pd.DataFrame(pw))
+    t = fpa.position_production(2096, "RB").set_index("team")
+    assert t.loc["B", "def_fpa_pg"] == t.loc["C", "def_fpa_pg"] == 20
+    assert t.loc["B", "def_fpa_adj_pg"] == pytest.approx(16.67, abs=0.01)  # faced A (usually 25)
+    assert t.loc["C", "def_fpa_adj_pg"] == pytest.approx(21.67, abs=0.01)
+    assert t.loc["A", "def_fpa_adj_pg"] == pytest.approx(11.67, abs=0.01)
+    assert t["off_fp_pg"].to_dict() == {"A": 25.0, "B": 10.0, "C": 15.0}
+
+
+def test_current_week_rolls_over_on_tuesday():
+    """Week 1: Thu Sep 8 - Mon Sep 12. Week 2: Thu Sep 15 - Mon Sep 19. Week 3: Sun Sep 25 only."""
+    from datetime import date
+    days = {1: ["2095-09-08", "2095-09-11", "2095-09-12"], 2: ["2095-09-15", "2095-09-18", "2095-09-19"],
+            3: ["2095-09-25"]}
+    rows = [{"game_id": f"W{w}-{i}", "season": 2095, "game_type": "REG", "week": w, "gameday": d,
+             "home_team": "AAA", "away_team": "BBB"} for w, ds in days.items() for i, d in enumerate(ds)]
+    db.replace_season("schedule", 2095, pd.DataFrame(rows))
+    cw = lambda d: matchups.current_week(2095, date.fromisoformat(d))  # noqa: E731
+    assert cw("2095-08-01") == (1, date(2095, 9, 13))   # preseason: week 1, week 2 opens Tuesday Sep 13
+    assert cw("2095-09-12") == (1, date(2095, 9, 13))   # Monday night: still week 1
+    assert cw("2095-09-13") == (2, date(2095, 9, 20))   # Tuesday: week 2 opens
+    assert cw("2095-09-20") == (3, None)                # last week: nothing opens after it
+    assert cw("2096-01-01") == (3, None)                # after the season: stays on the last week

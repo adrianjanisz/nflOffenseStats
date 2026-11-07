@@ -1,17 +1,8 @@
 import { useEffect, useState } from "react";
-import { Segmented, Select, Status, WEEKS, WINDOW_OPTIONS } from "../components/Controls.jsx";
+import { Segmented, Select, Status, WeekLabel, WINDOW_OPTIONS } from "../components/Controls.jsx";
 import { useApi } from "../useApi.js";
 import { logoUrl } from "../teams.js";
-
-const PART_LABELS = {
-  opp_fpa_pg: "Opp FPA (season)",
-  opp_fpa_recent_pg: "Opp FPA (last 4)",
-  opp_pos_rz_opps_allowed_pg: "Opp RZ usage allowed",
-  opp_rz_drives_allowed_pg: "Opp RZ drives allowed",
-  team_pos_rz_opps_pg: "Team RZ usage",
-  team_rz_drives_pg: "Team RZ drives",
-  implied_pts: "Implied points",
-};
+import { scoreTooltip } from "../score.js";
 
 const POS_USAGE = { QB: "RZ att+rushes", RB: "RZ carries+tgts", WR: "RZ targets", TE: "RZ targets" };
 
@@ -126,7 +117,9 @@ function SidePanel({ side }) {
             <th title="Matchup score 0–100 (hover a score for its parts)">Score</th>
             <th>{team} usage/g</th>
             <th>{opp} allows/g</th>
-            <th title="Yahoo season points against (rank, 1 = most allowed)">Yahoo FPA</th>
+            <th title="Yahoo season points against (rank, 1 = most allowed). Shown as a cross-check; not used in the score">
+              Yahoo FPA
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -136,24 +129,15 @@ function SidePanel({ side }) {
                 <b>{p.pos}</b> <span className="muted small">{POS_USAGE[p.pos]}</span>
               </td>
               <td>
-                <span
-                  className="score-chip"
-                  style={scoreStyle(p.score)}
-                  title={
-                    p.score_parts
-                      ? Object.entries(p.score_parts)
-                          .map(([k, v]) => `${PART_LABELS[k] || k}: ${v ?? "–"}`)
-                          .join("\n")
-                      : ""
-                  }
-                >
+                <span className="score-chip" style={scoreStyle(p.score)} title={scoreTooltip(p.score_parts)}>
                   {p.score == null ? "–" : p.score.toFixed(0)}
                 </span>
               </td>
               <td>{num(p.team_usage)}</td>
               <td>{num(p.opp_allowed)}</td>
-              <td>
-                {num(p.opp_yahoo_pts_against, 1)} <Rank rank={p.opp_yahoo_rank} />
+              <td className="muted">
+                {num(p.opp_yahoo_pts_against, 1)}
+                {p.opp_yahoo_rank != null && ` (${p.opp_yahoo_rank})`}
               </td>
             </tr>
           ))}
@@ -201,7 +185,10 @@ function TdOutlook({ outlook }) {
         <h2>Anytime TD Outlook</h2>
         <div className="td-teams">
           {outlook.teams.map((t) => (
-            <span key={t.team} title={`${t.exp_rz_tds} from red zone drives + ${t.exp_long_tds} from longer plays`}>
+            <span
+              key={t.team}
+              title={`${t.source === "vegas" ? "Total from the Vegas implied points" : "No Vegas line: total from red zone stats"}. ${t.exp_rz_tds} from red zone drives + ${t.exp_long_tds} from longer plays`}
+            >
               <img src={logoUrl(t.team)} alt="" className="td-logo" />
               <b>{t.team}</b> {t.exp_tds.toFixed(1)} projected TDs
             </span>
@@ -210,9 +197,9 @@ function TdOutlook({ outlook }) {
       </div>
       <p className="muted small">
         Top 10 players most likely to score a rushing or receiving TD in this game. Each team's projected TDs come from
-        both teams' red zone trips and TD rates (blended with the Vegas total), then get split by each player's red zone
-        carries and targets (adjusted for what this defense allows to their position) and share of yards. Only
-        players who played in their team's last game are included.
+        the Vegas implied points, then get split by each player's red zone carries and targets (adjusted for what this
+        defense allows to their position) and share of yards, and are pulled partway toward the position average.
+        Players who are out, doubtful, on reserve/IR or inactive are left out and their work goes to teammates.
       </p>
       <div className="table-scroll">
         <table className="mini-table">
@@ -237,6 +224,7 @@ function TdOutlook({ outlook }) {
                 <td className="left">
                   <img src={logoUrl(p.team)} alt="" className="td-logo" />
                   <b>{p.player_name}</b> <span className="muted small">{p.position}</span>
+                  <StatusBadge status={p.status} injury={p.injury} />
                 </td>
                 <td className="left">
                   <div className="td-bar" title={`${(p.td_prob * 100).toFixed(1)}%`}>
@@ -256,18 +244,86 @@ function TdOutlook({ outlook }) {
           </tbody>
         </table>
       </div>
+      <InjuryList injuries={outlook.injuries || []} />
     </div>
   );
 }
 
+const STATUS_SHORT = {
+  Questionable: "Q",
+  Doubtful: "D",
+  Out: "OUT",
+  "Reserve/IR": "IR",
+  Inactive: "INA",
+  "Did not practice": "DNP",
+};
+
+function StatusBadge({ status, injury }) {
+  if (!status) return null;
+  const cls = ["Out", "Doubtful", "Reserve/IR", "Inactive"].includes(status) ? "out" : "flag";
+  return (
+    <span className={`status-badge ${cls}`} title={`${status}${injury ? ` (${injury})` : ""}`}>
+      {STATUS_SHORT[status] || status}
+    </span>
+  );
+}
+
+function InjuryList({ injuries }) {
+  return (
+    <>
+      <h3 className="injury-head">Notable injuries</h3>
+      {injuries.length ? (
+        <div className="table-scroll">
+          <table className="mini-table">
+            <thead>
+              <tr>
+                <th className="left">Player</th>
+                <th className="left">Status</th>
+                <th className="left">Injury</th>
+                <th className="left" title="Latest practice participation this week">Practice</th>
+                <th title="Share of the team's red zone scoring chances when healthy">Usual RZ share</th>
+                <th title="Share of the team's rushing + receiving yards when healthy">Usual yards share</th>
+                <th title="Games played out of the team's games in the window">Games</th>
+                <th title="Rushing + receiving TDs in the selected window">TDs</th>
+              </tr>
+            </thead>
+            <tbody>
+              {injuries.map((p) => (
+                <tr key={p.player_id} className={p.excluded ? "" : "muted-row"}>
+                  <td className="left">
+                    <img src={logoUrl(p.team)} alt="" className="td-logo" />
+                    <b>{p.player_name}</b> <span className="muted small">{p.position}</span>
+                  </td>
+                  <td className="left">
+                    <StatusBadge status={p.status} injury={p.injury} />{" "}
+                    <span className="small">{p.excluded ? `${p.status} · not in ranking` : `${p.status} · still ranked`}</span>
+                  </td>
+                  <td className="left">{p.injury || "–"}</td>
+                  <td className="left">{p.practice || "–"}</td>
+                  <td>{pct(p.usual_rz_share)}</td>
+                  <td>{pct(p.usual_yard_share)}</td>
+                  <td>
+                    {p.games_played}/{p.games}
+                  </td>
+                  <td>{p.tds}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="muted small">No notable players from either team are on the injury report or reserve list.</p>
+      )}
+    </>
+  );
+}
+
 export default function HeadToHead({ season, status, reloadKey }) {
-  const [week, setWeek] = useState(null);
+  const week = status?.current_week; // fixed: the current NFL week (next week opens Tuesday)
   const [gameId, setGameId] = useState("");
   const [win, setWin] = useState("");
 
-  useEffect(() => {
-    if (status?.next_week && week == null) setWeek(String(status.next_week));
-  }, [status, week]);
+  useEffect(() => setGameId(""), [week]); // a new week starts on its default game
 
   const { data, loading, error } = useApi(
     "headtohead",
@@ -283,15 +339,7 @@ export default function HeadToHead({ season, status, reloadKey }) {
   return (
     <section>
       <div className="controls">
-        <Select
-          label="Week"
-          options={WEEKS}
-          value={week ?? ""}
-          onChange={(w) => {
-            setWeek(w);
-            setGameId("");
-          }}
-        />
+        <WeekLabel status={status} />
         <Select label="Game" options={gameOptions} value={data?.game?.game_id ?? gameId} onChange={setGameId} />
         <Segmented label="Red zone window" options={WINDOW_OPTIONS} value={win} onChange={setWin} />
       </div>

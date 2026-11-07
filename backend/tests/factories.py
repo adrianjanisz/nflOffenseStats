@@ -1,11 +1,12 @@
 """A tiny hand-built season (2099) used by the analysis and API tests.
 
 AAA hosts BBB in week 1 (played); BBB hosts AAA in week 2 (unplayed, has Vegas lines).
+Week 2 injury report / rosters: WR1 (AAA) Out, RB1 (AAA) Questionable, RB2 (BBB) on reserve/IR.
 """
 import pandas as pd
 
 from app import db
-from app.sources.nflverse import PBP_COLUMNS, PLAYER_WEEK_COLUMNS, SCHEDULE_COLUMNS
+from app.sources.nflverse import INJURY_COLUMNS, PBP_COLUMNS, PLAYER_WEEK_COLUMNS, SCHEDULE_COLUMNS
 
 SEASON = 2099
 
@@ -65,6 +66,22 @@ def seed():
         {"season": SEASON, "pos": "RB", "mode": "average", "team": t, "rank": rank, "pts_against": pts,
          "stats": "{}", "fetched_at": pd.Timestamp("2099-01-01")}
         for t, rank, pts in (("BBB", 1, 18.0), ("AAA", 2, 2.0))
+    ]))
+    # Week 2 availability: AAA's WR1 is Out, RB1 Questionable; BBB's only RB is on reserve/IR.
+    inj = {c: None for c in INJURY_COLUMNS}
+    db.replace_season("injuries", SEASON, pd.DataFrame([
+        {**inj, "season": SEASON, "game_type": "REG", "team": "AAA", "week": 2, "gsis_id": "WR1", "position": "WR",
+         "full_name": "Wr One", "report_status": "Out", "report_primary_injury": "Hamstring",
+         "practice_status": "Did Not Participate In Practice"},
+        {**inj, "season": SEASON, "game_type": "REG", "team": "AAA", "week": 2, "gsis_id": "RB1", "position": "RB",
+         "full_name": "Rb One", "report_status": "Questionable", "report_primary_injury": "Ankle",
+         "practice_status": "Limited Participation in Practice"},
+    ]))
+    db.replace_season("rosters", SEASON, pd.DataFrame([
+        {"season": SEASON, "week": 2, "game_type": "REG", "team": t, "gsis_id": pid, "full_name": pid,
+         "position": pos, "status": st, "status_description_abbr": None}
+        for t, pid, pos, st in (("AAA", "RB1", "RB", "ACT"), ("AAA", "WR1", "WR", "ACT"),
+                                ("AAA", "TE1", "TE", "ACT"), ("BBB", "RB2", "RB", "RES"))
     ]))
     sched = {c: None for c in SCHEDULE_COLUMNS}
     db.replace_season("schedule", SEASON, pd.DataFrame([

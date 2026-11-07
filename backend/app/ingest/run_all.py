@@ -40,6 +40,16 @@ def job_schedule(season: int) -> int:
     return db.replace_season("schedule", season, df)
 
 
+def job_injuries(season: int) -> int:
+    return db.replace_season("injuries", season, nflverse.fetch_injuries(season))
+
+
+def job_rosters(season: int) -> int:
+    df = nflverse.fetch_rosters(season)
+    _check_teams(df, "team", "rosters")
+    return db.replace_season("rosters", season, df)
+
+
 def job_yahoo(season: int) -> int:
     rows = yahoo.fetch_all(season)
     df = pd.DataFrame([
@@ -54,6 +64,8 @@ JOBS = {
     "schedule": job_schedule,
     "pbp": job_pbp,
     "player_week": job_player_week,
+    "injuries": job_injuries,
+    "rosters": job_rosters,
     "yahoo": job_yahoo,
 }
 

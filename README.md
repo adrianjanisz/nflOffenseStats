@@ -10,18 +10,23 @@ Weekly fantasy matchup analysis: **red zone usage** (red zone drives, RZAtt, RZT
 
 | Tab | What it shows |
 |---|---|
-| **Head-to-Head** | One game. Each offense against the other team's defense: red zone stats with league ranks (1–32), QB/RB/WR/TE matchup scores, Yahoo FPA, each team's top red zone players, and an **Anytime TD Outlook**: the 10 players most likely to score (model explained in `backend/app/analysis/tdscorers.py`). |
+| **Head-to-Head** | One game. Each offense against the other team's defense: red zone stats with league ranks (1–32), QB/RB/WR/TE matchup scores, Yahoo FPA, each team's top red zone players, and an **Anytime TD Outlook**: the 10 players most likely to score, plus the notable players who are out or on the injury report (model explained in `backend/app/analysis/tdscorers.py`). |
 | **Matchups** | Every game of a week for one position, sorted by matchup score: red zone drives and position usage for the offense, what the opponent allows, Vegas implied points, and Yahoo FPA. |
 | **Red Zone** | League tables for offenses (with next week's opponent) or for what defenses allow, plus player red zone carries, targets and team share. |
 
 All tabs can use the full season or each team's last 3 or 5 games.
 
+The app always shows the **current NFL week**, the only week with Vegas lines, which the TD Outlook and matchup
+score rely on. A week stays open through its Monday night game, and the next week opens on Tuesday (Eastern time).
+The API still accepts any `week` for testing and backtests.
+
 ## How the data works
 
 ```
-nflverse (play-by-play, player stats, schedule) ─┐
+nflverse (play-by-play, player stats, schedule, ─┐
+          injury reports, weekly rosters)         │
 Yahoo points-against page (season to date)  ─────┤→ ingest jobs → backend/data/nfl.duckdb → API → React
-                                                  │  (scheduled daily + Tue/Wed, or "Refresh data")
+                                                  │  (scheduled daily + Tue/Wed/Fri, or "Refresh data")
 ```
 
 - Ingest jobs (`backend/app/ingest/run_all.py`) download each source, validate it, and replace that season's rows
@@ -29,14 +34,15 @@ Yahoo points-against page (season to date)  ─────┤→ ingest jobs �
   last good data. Every run is logged in the `ingest_runs` table.
 - The API only reads from DuckDB, so it never scrapes or downloads during a request.
 - `backend/data/` is git-ignored. Run the ingest command to rebuild it at any time.
-- The scheduler runs inside the API process: every day at 7:00 ET, plus Tue/Wed at 13:00 ET (after Monday night).
-  Turn it off with `NFL_SCHEDULER=0`.
+- The scheduler runs inside the API process: every day at 7:00 ET, Tue/Wed at 13:00 ET (after Monday night), and
+  Friday at 18:00 ET (final injury report statuses). Turn it off with `NFL_SCHEDULER=0`.
 
 ### Sources
 - [nflverse](https://github.com/nflverse/nflverse-data): free, open NFL data that updates nightly during the
-  season. It is the primary source for red zone stats and weekly fantasy points allowed (FPA).
-- Yahoo `f1/pointsagainst`: season-to-date only, and it has no official API. It is used as a cross-check
-  and fetched a few times a day at most.
+  season. It is the primary source for red zone stats, weekly fantasy points allowed (FPA), the official
+  injury reports and weekly roster status (active, reserve/IR, inactive).
+- Yahoo `f1/pointsagainst`: season-to-date only, and it has no official API. It is shown as a cross-check
+  (greyed out) and isn't used in any calculation. Fetched a few times a day at most.
 
 ### Definitions
 - **Red zone**: a snap at the opponent's 20 or closer (`yardline_100 <= 20`).
@@ -45,10 +51,18 @@ Yahoo points-against page (season to date)  ─────┤→ ingest jobs �
   Kneels, spikes, 2-point tries and nullified plays are excluded.
 - **FPA**: Yahoo half-PPR scoring (`backend/app/config.py` → `SCORING`). It matches Yahoo's numbers closely.
   Small gaps come from players that Yahoo and nflverse list at different positions.
-- **Matchup score (0–100)**: the average league percentile of the opponent's FPA (season and last 4 games), the
-  opponent's red zone drives and position red zone opportunities allowed, the offense's red zone drives and
-  position red zone opportunities, and the Vegas implied team total. Every input uses only games **before** the
-  selected week.
+- **Opponent-adjusted FPA**: each game a defense played is compared with what that offense usually scores at the
+  position in its other games, so a defense isn't punished for facing good offenses.
+- **Matchup score (0–100)**: weighted percentiles of the Vegas implied team total (35%), the offense's own fantasy
+  points at the position (30%), the offense's red zone usage of the position (15%), the opponent's
+  opponent-adjusted FPA (10%) and the red zone drives the opponent allows (10%). Team stats are ranked against all
+  32 teams, implied totals against every implied total this season. Every input uses only games **before** the
+  selected week. The weights come from a backtest of 2026 weeks 3–8, where Vegas and an offense's own production
+  predicted weekly fantasy points best and "points allowed" stats were much weaker.
+- **Anytime TD Outlook**: team TDs from the Vegas implied total (red zone stats when there's no line), split by each
+  player's red zone carries/targets and share of yards, pulled 30% toward the position average. Out, Doubtful,
+  reserve/IR and inactive players are removed and their work goes to teammates; Questionable players stay in,
+  flagged.
 
 ## Setup (Windows)
 

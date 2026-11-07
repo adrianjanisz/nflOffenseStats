@@ -35,11 +35,17 @@ def test_matchup_payload(client):
     assert aaa["opp_yahoo_rank"] == 1 and aaa["opp_yahoo_pts_against"] == 18.0
     assert 0 <= aaa["score"] <= 100
     assert set(aaa["score_parts"]) <= set(body["score_components"])
+    # Implied totals are ranked against every implied total this season (here: 21 and 24).
+    assert aaa["score_parts"]["implied_pts"] == 25.0 and rows["BBB"]["score_parts"]["implied_pts"] == 75.0
 
 
 def test_status_reports_weeks(client):
     s = client.get("/api/status", params={"season": SEASON}).json()
     assert s["latest_week"] == 1 and s["next_week"] == 2
+    # No game dates in the test schedule, so the current week falls back to the first unplayed week.
+    assert s["current_week"] == 2 and s["next_week_opens"] is None
+    assert client.get("/api/matchups", params={"season": SEASON}).json()["week"] == 2
+    assert client.get("/api/headtohead", params={"season": SEASON}).json()["week"] == 2
 
 
 @pytest.mark.parametrize("route", [

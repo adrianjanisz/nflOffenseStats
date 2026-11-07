@@ -12,7 +12,7 @@ export default function RedZone({ season, status, reloadKey }) {
   const players = useApi("redzone/players", { season, team, last_n: win, limit: 40 }, reloadKey);
 
   // Each team's opponent in the upcoming week, e.g. { BUF: "@ MIN", MIN: "vs BUF" }.
-  const nextWeek = status?.next_week;
+  const nextWeek = status?.current_week;
   const schedule = useApi("schedule", { season, week: nextWeek }, reloadKey);
   const nextOpp = useMemo(() => {
     const map = {};

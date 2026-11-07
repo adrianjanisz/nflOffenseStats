@@ -12,6 +12,8 @@ from .. import db
 from .common import positions, team_games
 
 POSITIONS = ["QB", "RB", "WR", "TE"]
+PLAYER_COLUMNS = ["team", "player_id", "player_name", "rz_att", "rz_rush_td", "rz_tar", "rz_rec", "rz_rec_td",
+                  "position", "rz_opps", "rz_opp_share"]
 SNAP_TYPES = ("run", "pass", "field_goal", "punt", "qb_kneel", "qb_spike")
 
 
@@ -40,8 +42,8 @@ def _rz_opportunities(plays: pd.DataFrame, pos: pd.Series) -> pd.DataFrame:
     rz["is_rush"] = g("rush_attempt") == 1
     rz["is_pass"] = (g("pass_attempt") == 1) & (g("sack") == 0)
     rz["is_target"] = rz["is_pass"] & rz["receiver_player_id"].notna()
-    rz["rusher_pos"] = rz["rusher_player_id"].map(pos).fillna("OTHER")
-    rz["receiver_pos"] = rz["receiver_player_id"].map(pos).fillna("OTHER")
+    rz["rusher_pos"] = rz["rusher_player_id"].map(pos).astype(object).fillna("OTHER")
+    rz["receiver_pos"] = rz["receiver_player_id"].map(pos).astype(object).fillna("OTHER")
     rz["is_td"] = (g("touchdown") == 1) & (rz["td_team"] == rz["posteam"])
     return rz
 
@@ -120,9 +122,10 @@ def player_redzone(season: int, team: str | None = None, through_week: int | Non
     tar.index.names = ["team", "player_id", "player_name"]
 
     out = rush.join(tar, how="outer").fillna(0).astype(int).reset_index()
-    out["position"] = out["player_id"].map(pos).fillna("OTHER")
+    if out.empty:  # e.g. a team with no red zone plays in the window
+        return pd.DataFrame(columns=PLAYER_COLUMNS)
+    out["position"] = out["player_id"].map(pos).astype(object).fillna("OTHER")
     out["rz_opps"] = out["rz_att"] + out["rz_tar"]
-    team_opps = rz.groupby("team").apply(lambda d: int(d["is_rush"].sum() + d["is_target"].sum()),
-                                         include_groups=False)
+    team_opps = out.groupby("team")["rz_opps"].sum()
     out["rz_opp_share"] = (out["rz_opps"] / out["team"].map(team_opps)).round(3)
-    return out.sort_values(["rz_opps", "rz_att"], ascending=False).reset_index(drop=True)
+    return out.sort_values(["rz_opps", "rz_att"], ascending=False).reset_index(drop=True)[PLAYER_COLUMNS]

@@ -15,7 +15,7 @@ export function mockApi(routes) {
 }
 
 export const STATUS = {
-  season: 2026, default_season: 2026, latest_week: 9, next_week: 10, ingest_running: false,
+  season: 2026, default_season: 2026, latest_week: 9, next_week: 10, current_week: 10, next_week_opens: "2026-11-17", ingest_running: false,
   sources: [{ source: "pbp", last_success: "2026-11-06 07:00:00", last_status: "success", last_error: null }],
 };
 
@@ -47,11 +47,20 @@ export function h2hPayload(away = "BUF", home = "MIN") {
             away_score: null, home_score: null, spread_line: 3.5, total_line: 45.5, roof: "dome", stadium: "Stadium" },
     sides: [side(away, home, false), side(home, away, true)],
     td_outlook: {
-      teams: [{ team: away, exp_tds: 2.4, exp_rz_tds: 1.9, exp_long_tds: 0.5 },
-              { team: home, exp_tds: 2.9, exp_rz_tds: 2.3, exp_long_tds: 0.6 }],
+      teams: [{ team: away, exp_tds: 2.4, exp_rz_tds: 1.9, exp_long_tds: 0.5, source: "vegas" },
+              { team: home, exp_tds: 2.9, exp_rz_tds: 2.3, exp_long_tds: 0.6, source: "vegas" }],
       players: [{ player_id: "p1", player_name: "Top Scorer", team: home, opp: away, position: "RB",
+                  status: "Questionable", injury: "Ankle",
                   td_prob: 0.61, exp_tds: 0.94, rz_att_pg: 3.2, rz_tar_pg: 0.5, rz_share: 0.4,
                   yard_share: 0.3, matchup_factor: 1.1, tds: 7 }],
+      injuries: [
+        { player_id: "p9", player_name: "Hurt Receiver", team: away, opp: home, position: "WR", status: "Out",
+          injury: "Hamstring", practice: "Did not practice", excluded: true, usual_rz_share: 0.2,
+          usual_yard_share: 0.25, games_played: 8, games: 8, tds: 5 },
+        { player_id: "p1", player_name: "Top Scorer", team: home, opp: away, position: "RB", status: "Questionable",
+          injury: "Ankle", practice: "Limited", excluded: false, usual_rz_share: 0.4,
+          usual_yard_share: 0.3, games_played: 8, games: 8, tds: 7 },
+      ],
     },
   };
 }

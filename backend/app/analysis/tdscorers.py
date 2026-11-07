@@ -2,20 +2,26 @@
 
 Model (every step uses only games before the selected week, in the chosen window):
 
-1. Team expected TDs = red zone TDs + TDs from outside the red zone.
-   - Red zone TDs = avg(team RZ drives/g, opponent RZ drives allowed/g)
-                  x avg(team RZ TD%, opponent RZ TD% allowed).
-   - Outside-RZ TDs = avg(team long TDs/g, opponent long TDs allowed/g).
-   - If there is a Vegas line, blend 50/50 with the implied total converted to TDs
-     (implied points x league offensive TDs per point), then scale both parts to match.
-2. Each player's share:
-   - Red zone part: carries and targets, each weighted by how often that kind of red zone play
-     scores league-wide, then adjusted for how much the opponent funnels red zone work to the
-     player's position compared with the league (pulled halfway toward neutral for small samples).
+1. Team expected TDs.
+   - With a Vegas line: implied points x league offensive TDs per point. In a backtest of weeks 3-9
+     of 2026, Vegas alone predicted team TDs better than our red zone stats or a blend of the two.
+   - Without a line: red zone TDs + TDs from outside the red zone, where
+       red zone TDs   = avg(team RZ drives/g, opponent RZ drives allowed/g)
+                        x avg(team RZ TD%, opponent RZ TD% allowed), both TD% pulled toward the league
+                        average (RZ TD% barely carries over from one month to the next).
+       outside-RZ TDs = avg(team long TDs/g, opponent long TDs allowed/g).
+   The red zone / outside split always comes from the stats; Vegas only sets the total.
+2. Who's available: players on the team's active roster for the week. Anyone on reserve/IR, inactive,
+   or listed Out/Doubtful on the injury report is removed and their work goes to the players still
+   available. Questionable players (and players who missed practice before a game status is set) stay
+   in, flagged. Without roster data, falls back to players who played in the team's latest game.
+3. Each available player's share:
+   - Red zone part: carries and targets, each weighted by how often that kind of red zone play scores
+     league-wide, then adjusted for how much the opponent funnels red zone work to the player's
+     position compared with the league (pulled halfway toward neutral for small samples).
    - Outside-RZ part: share of the team's rushing + receiving yards (big-play ability).
-   Shares are computed only among players who played in the team's latest game, so an injured
-   player's work is redistributed to the players still on the field.
-3. Player expected TDs = team RZ TDs x RZ share + team outside-RZ TDs x yards share.
+4. Player expected TDs = team RZ TDs x RZ share + team outside-RZ TDs x yards share, then pulled 30%
+   toward the league average for the position (the raw numbers were overconfident at both ends).
    Chance to score = 1 - e^(-expected TDs)  (Poisson: at least one TD).
 
 Passing TDs don't count for the quarterback; QBs can only score here by running.
@@ -28,7 +34,18 @@ from . import redzone
 from .common import positions, team_games
 
 POSITIONS = ["QB", "RB", "WR", "TE"]
-FACTOR_SHRINK = 0.5  # how much of the opponent's position tendency to trust (0 = ignore, 1 = fully)
+FACTOR_SHRINK = 0.5        # how much of the opponent's position tendency to trust (0 = ignore, 1 = fully)
+PLAYER_SHRINK = 0.3        # pull each player's projection this far toward the position average
+TD_PCT_PRIOR_DRIVES = 20   # RZ TD% is treated as if it had this many extra league-average drives
+
+UNAVAILABLE = {"Out", "Doubtful", "Reserve/IR", "Inactive"}
+ROSTER_STATUS = {"RES": "Reserve/IR", "INA": "Inactive"}
+PRACTICE = {
+    "Did Not Participate In Practice": "Did not practice",
+    "Limited Participation in Practice": "Limited",
+    "Full Participation in Practice": "Full",
+}
+NOTABLE_RZ_SHARE, NOTABLE_YARD_SHARE = 0.04, 0.05
 
 
 def _offense_tds(pbp: pd.DataFrame) -> pd.DataFrame:
@@ -47,26 +64,28 @@ def _long_tds_per_game(tds: pd.DataFrame, games: pd.DataFrame, key: str) -> pd.S
     g = games.rename(columns={"team": key})[[key, "game_id"]]
     n_games = g.groupby(key).size()
     long_tds = tds[~tds["in_rz"]].merge(g, on=[key, "game_id"]).groupby(key).size()
-    return (long_tds.reindex(n_games.index, fill_value=0) / n_games)
+    return long_tds.reindex(n_games.index, fill_value=0) / n_games
 
 
-def _league_rates(season: int, through: int) -> dict:
-    """League-wide conversion rates used as weights."""
+def _league_rates(season: int, through: int, off: pd.DataFrame, pw: pd.DataFrame) -> dict:
+    """League-wide rates used as weights and as the averages things are pulled toward."""
     plays = redzone._plays(season, through, None, "offense")
     rz = redzone._rz_opportunities(plays, positions(season))
     rush, tar = rz[rz["is_rush"]], rz[rz["is_target"]]
-    rush_td = rush["rush_touchdown"].fillna(0).sum() / max(len(rush), 1)
-    tar_td = tar["pass_touchdown"].fillna(0).sum() / max(len(tar), 1)
 
     sched = db.query_df(
         "SELECT home_score, away_score FROM schedule WHERE season = ? AND game_type = 'REG' "
         "AND week <= ? AND home_score IS NOT NULL", [season, through])
     points = float(sched["home_score"].sum() + sched["away_score"].sum())
-    off_tds = len(_offense_tds(plays))
+
+    scored = (pw["rushing_tds"].fillna(0) + pw["receiving_tds"].fillna(0)) > 0
+    pos_rate = scored[pw["position"].isin(POSITIONS)].groupby(pw["position"]).mean()
     return {
-        "rz_rush_td_rate": float(rush_td),
-        "rz_target_td_rate": float(tar_td),
-        "tds_per_point": off_tds / points if points else None,
+        "rz_rush_td_rate": float(rush["rush_touchdown"].fillna(0).sum() / max(len(rush), 1)),
+        "rz_target_td_rate": float(tar["pass_touchdown"].fillna(0).sum() / max(len(tar), 1)),
+        "tds_per_point": len(_offense_tds(plays)) / points if points else None,
+        "rz_td_pct": float(off["rz_td_drives"].sum() / max(off["rz_drives"].sum(), 1)),
+        "pos_td_rate": {p: round(float(pos_rate.get(p, 0.0)), 4) for p in POSITIONS},
     }
 
 
@@ -88,9 +107,46 @@ def _position_factors(dfn_row: pd.Series, league: pd.DataFrame, rates: dict) -> 
     return factors
 
 
+def _regressed_td_pct(row: pd.Series, league_pct: float) -> float:
+    return float((row["rz_td_drives"] + TD_PCT_PRIOR_DRIVES * league_pct) / (row["rz_drives"] + TD_PCT_PRIOR_DRIVES))
+
+
 def _avg(a, b):
     vals = [v for v in (a, b) if v is not None and not pd.isna(v)]
     return float(np.mean(vals)) if vals else 0.0
+
+
+def _availability(season: int, week: int, team: str) -> tuple[set | None, dict]:
+    """(player_ids on the team's roster for the week or None if no roster data, {player_id: status info})."""
+    roster_ids, info = None, {}
+    if db.table_exists("rosters"):
+        r = db.query_df(
+            "SELECT gsis_id, status, week FROM rosters WHERE season = ? AND team = ? AND week = "
+            "(SELECT max(week) FROM rosters WHERE season = ? AND team = ? AND week <= ?)",
+            [season, team, season, team, week])
+        if not r.empty:
+            r = r[r["status"].isin(["ACT", *ROSTER_STATUS])]
+            roster_ids = set(r["gsis_id"])
+            this_week = int(r["week"].max()) == week
+            for pid, st in zip(r["gsis_id"], r["status"]):
+                # "Inactive" on an older roster only meant that game; reserve/IR carries over.
+                if st == "RES" or (st == "INA" and this_week):
+                    info[pid] = {"status": ROSTER_STATUS[st], "injury": None, "practice": None}
+    if db.table_exists("injuries"):
+        inj = db.query_df(
+            "SELECT gsis_id, report_status, report_primary_injury, practice_primary_injury, practice_status "
+            "FROM injuries WHERE season = ? AND team = ? AND week = ?", [season, team, week])
+        for r in inj.itertuples():
+            injury = r.report_primary_injury if isinstance(r.report_primary_injury, str) else (
+                r.practice_primary_injury if isinstance(r.practice_primary_injury, str) else None)
+            practice = PRACTICE.get(r.practice_status, r.practice_status if isinstance(r.practice_status, str) else None)
+            status = r.report_status if isinstance(r.report_status, str) else (
+                "Did not practice" if practice == "Did not practice" else None)
+            if r.gsis_id in info:  # roster status (reserve/inactive) wins; add injury details
+                info[r.gsis_id].update(injury=injury, practice=practice)
+            elif status:
+                info[r.gsis_id] = {"status": status, "injury": injury, "practice": practice}
+    return roster_ids, info
 
 
 def game_td_outlook(season: int, week: int, sides: list[dict], last_n: int | None,
@@ -101,7 +157,13 @@ def game_td_outlook(season: int, week: int, sides: list[dict], last_n: int | Non
     if through < 1 or off.empty:
         return None
     off_i, dfn_i = off.set_index("team"), dfn.set_index("team")
-    rates = _league_rates(season, through)
+
+    pw = db.query_df(
+        "SELECT player_id, player_display_name, position, team, game_id, week, rushing_yards, receiving_yards, "
+        "rushing_tds, receiving_tds FROM player_week WHERE season = ? AND season_type = 'REG' AND week <= ?",
+        [season, through])
+    rates = _league_rates(season, through, off, pw)
+    pos_lam = {p: -np.log(1 - min(r, 0.95)) for p, r in rates["pos_td_rate"].items()}
 
     games = team_games(season, through, last_n)
     pbp = db.query_df("SELECT * FROM pbp WHERE season = ? AND season_type = 'REG' AND week <= ?",
@@ -110,12 +172,7 @@ def game_td_outlook(season: int, week: int, sides: list[dict], last_n: int | Non
     long_off = _long_tds_per_game(tds, games, "posteam")
     long_def = _long_tds_per_game(tds, games, "defteam")
 
-    pw = db.query_df(
-        "SELECT player_id, player_display_name, position, team, game_id, week, rushing_yards, receiving_yards, "
-        "rushing_tds, receiving_tds FROM player_week WHERE season = ? AND season_type = 'REG' AND week <= ?",
-        [season, through])
-
-    teams_out, players_out = [], []
+    teams_out, players_out, injuries_out = [], [], []
     for s in sides:
         team, opp = s["team"], s["opp"]
         if team not in off_i.index or opp not in dfn_i.index:
@@ -123,25 +180,29 @@ def game_td_outlook(season: int, week: int, sides: list[dict], last_n: int | Non
         o, d = off_i.loc[team], dfn_i.loc[opp]
 
         # 1. Team expected TDs
-        rz_tds = _avg(o["rz_drives_pg"], d["rz_drives_pg"]) * _avg(o["rz_td_pct"], d["rz_td_pct"])
+        td_pct = _avg(_regressed_td_pct(o, rates["rz_td_pct"]), _regressed_td_pct(d, rates["rz_td_pct"]))
+        rz_tds = _avg(o["rz_drives_pg"], d["rz_drives_pg"]) * td_pct
         long_tds = _avg(long_off.get(team), long_def.get(opp))
         stats_tds = rz_tds + long_tds
-        team_tds = stats_tds
-        if s.get("implied_pts") is not None and rates["tds_per_point"]:
-            team_tds = 0.5 * stats_tds + 0.5 * s["implied_pts"] * rates["tds_per_point"]
+        vegas = s.get("implied_pts") is not None and rates["tds_per_point"]
+        team_tds = s["implied_pts"] * rates["tds_per_point"] if vegas else stats_tds
         scale = team_tds / stats_tds if stats_tds else 0.0
         rz_tds, long_tds = rz_tds * scale, long_tds * scale
-        teams_out.append({"team": team, "exp_tds": round(team_tds, 2),
+        teams_out.append({"team": team, "exp_tds": round(team_tds, 2), "source": "vegas" if vegas else "stats",
                           "exp_rz_tds": round(rz_tds, 2), "exp_long_tds": round(long_tds, 2)})
 
-        # 2. Player shares (players active in the team's latest game in the window)
+        # 2. Candidates and who's available
         tgames = games[games["team"] == team]
         tpw = pw[(pw["team"] == team) & pw["game_id"].isin(tgames["game_id"]) & pw["position"].isin(POSITIONS)]
         if tpw.empty:
             continue
-        latest = tpw["week"].max()
-        active = set(tpw.loc[tpw["week"] == latest, "player_id"])
-        tpw = tpw[tpw["player_id"].isin(active)]
+        roster_ids, status_info = _availability(season, week, team)
+        if roster_ids is not None:
+            tpw = tpw[tpw["player_id"].isin(roster_ids)]
+        else:  # no roster data: players who played in the team's latest game
+            tpw = tpw[tpw["player_id"].isin(set(tpw.loc[tpw["week"] == tpw["week"].max(), "player_id"]))]
+        if tpw.empty:
+            continue
 
         tpw = tpw.assign(
             yards=tpw["rushing_yards"].fillna(0) + tpw["receiving_yards"].fillna(0),
@@ -149,37 +210,60 @@ def game_td_outlook(season: int, week: int, sides: list[dict], last_n: int | Non
         ).sort_values("week")
         per = tpw.groupby("player_id").agg(
             player_name=("player_display_name", "last"), position=("position", "last"),
-            yards=("yards", "sum"), tds=("tds", "sum"))
-
-        rzp = redzone.player_redzone(season, team, through, last_n)
-        rzp = rzp.set_index("player_id")[["rz_att", "rz_tar"]] if not rzp.empty else pd.DataFrame(columns=["rz_att", "rz_tar"])
-        per = per.join(rzp, how="left").fillna({"rz_att": 0, "rz_tar": 0})
+            yards=("yards", "sum"), tds=("tds", "sum"), games_played=("week", "nunique"))
+        rzp = redzone.player_redzone(season, team, through, last_n).set_index("player_id")[["rz_att", "rz_tar"]]
+        per = per.join(rzp, how="left")
+        per[["rz_att", "rz_tar"]] = per[["rz_att", "rz_tar"]].astype(float).fillna(0.0)  # none if no RZ plays
+        per["status"] = [status_info.get(pid, {}).get("status") for pid in per.index]
+        per["available"] = ~per["status"].isin(UNAVAILABLE)
 
         factors = _position_factors(d, dfn, rates)
         per["rz_weight"] = ((per["rz_att"] * rates["rz_rush_td_rate"] + per["rz_tar"] * rates["rz_target_td_rate"])
                             * per["position"].map(factors).fillna(1.0))
-        rz_total, yd_total = per["rz_weight"].sum(), per["yards"].clip(lower=0).sum()
-        per["rz_share"] = per["rz_weight"] / rz_total if rz_total else 0.0
-        per["yard_share"] = per["yards"].clip(lower=0) / yd_total if yd_total else 0.0
+        per["yards"] = per["yards"].clip(lower=0)
 
-        # 3. Expected TDs and chance to score
-        per["exp_tds"] = rz_tds * per["rz_share"] + long_tds * per["yard_share"]
+        def shares(mask):
+            rz_total, yd_total = per.loc[mask, "rz_weight"].sum(), per.loc[mask, "yards"].sum()
+            return (per["rz_weight"].where(mask, 0) / rz_total if rz_total else per["rz_weight"] * 0,
+                    per["yards"].where(mask, 0) / yd_total if yd_total else per["yards"] * 0)
+
+        usual_rz, usual_yd = shares(per.index == per.index)       # everyone, as if healthy
+        per["rz_share"], per["yard_share"] = shares(per["available"])  # work redistributed to who's left
+
+        # 3-4. Expected TDs, pulled toward the position average, and chance to score
+        raw = rz_tds * per["rz_share"] + long_tds * per["yard_share"]
+        per["exp_tds"] = np.where(per["available"],
+                                  (1 - PLAYER_SHRINK) * raw + PLAYER_SHRINK * per["position"].map(pos_lam), 0.0)
         per["td_prob"] = 1 - np.exp(-per["exp_tds"])
+
         n_games = len(tgames)
         for pid, r in per.iterrows():
-            players_out.append({
-                "player_id": pid, "player_name": r["player_name"], "team": team, "opp": opp,
-                "position": r["position"],
-                "td_prob": round(float(r["td_prob"]), 3), "exp_tds": round(float(r["exp_tds"]), 3),
-                "rz_att_pg": round(float(r["rz_att"]) / n_games, 2), "rz_tar_pg": round(float(r["rz_tar"]) / n_games, 2),
-                "rz_share": round(float(r["rz_share"]), 3), "yard_share": round(float(r["yard_share"]), 3),
-                "tds": int(r["tds"]), "games": n_games,
-                "matchup_factor": round(factors.get(r["position"], 1.0), 2),
-            })
+            info = status_info.get(pid, {})
+            base = {"player_id": pid, "player_name": r["player_name"], "team": team, "opp": opp,
+                    "position": r["position"], "status": info.get("status"), "injury": info.get("injury"),
+                    "tds": int(r["tds"])}
+            if r["available"]:
+                players_out.append({
+                    **base,
+                    "td_prob": round(float(r["td_prob"]), 3), "exp_tds": round(float(r["exp_tds"]), 3),
+                    "rz_att_pg": round(float(r["rz_att"]) / n_games, 2),
+                    "rz_tar_pg": round(float(r["rz_tar"]) / n_games, 2),
+                    "rz_share": round(float(r["rz_share"]), 3), "yard_share": round(float(r["yard_share"]), 3),
+                    "games": n_games, "matchup_factor": round(factors.get(r["position"], 1.0), 2),
+                })
+            if info and (usual_rz[pid] >= NOTABLE_RZ_SHARE or usual_yd[pid] >= NOTABLE_YARD_SHARE):
+                injuries_out.append({
+                    **base, "practice": info.get("practice"), "excluded": not r["available"],
+                    "usual_rz_share": round(float(usual_rz[pid]), 3),
+                    "usual_yard_share": round(float(usual_yd[pid]), 3),
+                    "games_played": int(r["games_played"]), "games": n_games,
+                })
 
     players_out.sort(key=lambda p: p["td_prob"], reverse=True)
+    injuries_out.sort(key=lambda p: (not p["excluded"], -(p["usual_rz_share"] + p["usual_yard_share"])))
     return {
         "teams": teams_out,
         "players": [p for p in players_out if p["td_prob"] > 0][:top_n],
-        "league": {k: (round(v, 4) if v is not None else None) for k, v in rates.items()},
+        "injuries": injuries_out,
+        "league": {k: (round(v, 4) if isinstance(v, float) else v) for k, v in rates.items()},
     }

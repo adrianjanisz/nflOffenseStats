@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import DataTable, { fmt } from "../components/DataTable.jsx";
-import { Segmented, Select, Status, WEEKS, WINDOW_OPTIONS } from "../components/Controls.jsx";
+import { Segmented, Status, WeekLabel, WINDOW_OPTIONS } from "../components/Controls.jsx";
 import { useApi } from "../useApi.js";
+import { scoreTooltip } from "../score.js";
 
 const POS_OPPS_LABEL = {
   QB: "RZ pass att + QB rushes",
@@ -18,26 +19,12 @@ const POS_USAGE = {
   TE: "RZ targets",
 };
 
-const PART_LABELS = {
-  opp_fpa_pg: "Opp FPA (season)",
-  opp_fpa_recent_pg: "Opp FPA (last 4)",
-  opp_pos_rz_opps_allowed_pg: "Opp RZ usage allowed",
-  opp_rz_drives_allowed_pg: "Opp RZ drives allowed",
-  team_pos_rz_opps_pg: "Team RZ usage",
-  team_rz_drives_pg: "Team RZ drives",
-  implied_pts: "Implied points",
-};
-
 const withRank = (v, rank) => (v == null ? "–" : `${v.toFixed(1)}${rank ? ` (${rank})` : ""}`);
 
 export default function Matchups({ season, status, reloadKey }) {
-  const [week, setWeek] = useState(null);
+  const week = status?.current_week; // fixed: the current NFL week (next week opens Tuesday)
   const [pos, setPos] = useState("RB");
   const [win, setWin] = useState("");
-
-  useEffect(() => {
-    if (status?.next_week && week == null) setWeek(String(status.next_week));
-  }, [status, week]);
 
   const { data, loading, error } = useApi(
     "matchups",
@@ -56,19 +43,10 @@ export default function Matchups({ season, status, reloadKey }) {
     {
       key: "score",
       label: "Score",
-      title: "Matchup score 0–100: average league percentile of the components (hover a cell)",
+      title: "Matchup score 0–100: weighted percentiles of Vegas points, the team's own production, red zone usage and opponent (hover a cell)",
       heat: "high",
       fmt: (v, r) => (
-        <span
-          className="score"
-          title={
-            r.score_parts
-              ? Object.entries(r.score_parts)
-                  .map(([k, p]) => `${PART_LABELS[k] || k}: ${p ?? "–"}`)
-                  .join("\n")
-              : ""
-          }
-        >
+        <span className="score" title={scoreTooltip(r.score_parts)}>
           {v == null ? "–" : v.toFixed(0)}
         </span>
       ),
@@ -80,13 +58,13 @@ export default function Matchups({ season, status, reloadKey }) {
     { key: "opp_rz_drives_allowed_pg", label: "Opp RZ drives allowed/g", heat: "high", fmt: fmt.n2 },
     { key: "opp_pos_rz_opps_allowed_pg", label: `Opp ${pos} ${POS_USAGE[pos]} allowed/g`, title: POS_OPPS_LABEL[pos] + " allowed per game", heat: "high", fmt: fmt.n2 },
     { key: "opp_rz_td_pct_allowed", label: "Opp RZ TD% allowed", heat: "high", fmt: fmt.pct },
-    { key: "opp_yahoo_pts_against", label: "Yahoo FPA", title: "Yahoo season points against (rank, 1 = most allowed)", heat: "high", fmt: (v, r) => withRank(v, r.opp_yahoo_rank) },
+    { key: "opp_yahoo_pts_against", label: "Yahoo FPA", title: "Yahoo season points against (rank, 1 = most allowed). Shown as a cross-check; not used in the score", fmt: (v, r) => <span className="muted">{withRank(v, r.opp_yahoo_rank)}</span> },
   ];
 
   return (
     <section>
       <div className="controls">
-        <Select label="Week" options={WEEKS} value={week ?? ""} onChange={setWeek} />
+        <WeekLabel status={status} />
         <Segmented label="Position" options={["QB", "RB", "WR", "TE"]} value={pos} onChange={setPos} />
         <Segmented label="Red zone window" options={WINDOW_OPTIONS} value={win} onChange={setWin} />
       </div>

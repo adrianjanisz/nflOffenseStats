@@ -32,7 +32,8 @@ def real(client):
     mp = pytest.MonkeyPatch()
     # Serve the downloaded files instead of the network; everything else is the real pipeline.
     mp.setattr(nflverse, "_download", lambda url, dest: REAL_RAW / Path(dest).parent.name / Path(dest).name)
-    results = run_all.run(SEASON, only=["schedule", "pbp", "player_week"])
+    optional = [name for name in ("injuries", "rosters") if (REAL_RAW / name / f"{SEASON}.parquet").exists()]
+    results = run_all.run(SEASON, only=["schedule", "pbp", "player_week", *optional])
     mp.undo()
     assert all(r["status"] == "success" for r in results), results
 
@@ -87,6 +88,8 @@ def test_head_to_head_every_game_of_next_week(real):
             assert side["players"]
         o = h["td_outlook"]
         assert len(o["teams"]) == 2 and 0 < len(o["players"]) <= 10
+        ranked = {p["player_id"] for p in o["players"]}
+        assert not any(i["excluded"] and i["player_id"] in ranked for i in o["injuries"])
         probs = [p["td_prob"] for p in o["players"]]
         assert probs == sorted(probs, reverse=True) and all(0 < p < 1 for p in probs)
     for week in (1, 18):
@@ -105,3 +108,29 @@ def test_redzone_and_fpa_tables(real):
     for pos in POSITIONS:
         fpa = get(client, "fpa/weekly", pos=pos)
         assert len(fpa) == 32 and all(f["fpa_pg"] >= 0 for f in fpa)
+
+
+def test_head_to_head_when_a_team_has_no_red_zone_plays(real):
+    """Find every real case of a team with zero red zone plays in a window and open that game."""
+    from app import db
+    client, status = real
+    cases = db.query_df(
+        """
+        WITH g AS (SELECT DISTINCT posteam AS team, game_id, week FROM pbp
+                   WHERE season = ? AND season_type = 'REG' AND posteam IS NOT NULL),
+             rz AS (SELECT DISTINCT posteam AS team, game_id FROM pbp
+                    WHERE season = ? AND yardline_100 <= 20 AND play_type IN ('run', 'pass'))
+        SELECT w.week, g.team, count(rz.game_id) AS rz_games,
+               count(rz.game_id) FILTER (WHERE g.week >= w.week - 3) AS rz_games_last3
+        FROM (SELECT DISTINCT week FROM g) w JOIN g ON g.week < w.week
+        LEFT JOIN rz ON rz.team = g.team AND rz.game_id = g.game_id
+        GROUP BY w.week, g.team HAVING count(rz.game_id) = 0 OR count(rz.game_id) FILTER (WHERE g.week >= w.week - 3) = 0
+        """, [SEASON, SEASON])
+    for c in cases.itertuples():
+        game = db.query_df("SELECT game_id FROM schedule WHERE season = ? AND week = ? AND ? IN (home_team, away_team)",
+                           [SEASON, int(c.week), c.team])
+        if game.empty:
+            continue
+        last_n = None if c.rz_games == 0 else 3
+        h = get(client, "headtohead", week=int(c.week), game_id=game.game_id[0], last_n=last_n)
+        assert h["game"]["game_id"] == game.game_id[0]

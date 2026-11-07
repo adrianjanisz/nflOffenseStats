@@ -33,6 +33,16 @@ SCHEDULE_COLUMNS = [
 ]
 
 
+INJURY_COLUMNS = [
+    "season", "game_type", "team", "week", "gsis_id", "position", "full_name",
+    "report_primary_injury", "report_status", "practice_primary_injury", "practice_status",
+]
+
+ROSTER_COLUMNS = [
+    "season", "week", "game_type", "team", "gsis_id", "full_name", "position", "status", "status_description_abbr",
+]
+
+
 def _download(url: str, dest: Path) -> Path:
     """Stream to a temp file then rename, so a failed download never replaces a good file."""
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -75,3 +85,21 @@ def fetch_schedule(season: int) -> pd.DataFrame:
     df = pd.read_csv(path)
     _require(df, SCHEDULE_COLUMNS, "schedule")
     return df.loc[df["season"] == season, SCHEDULE_COLUMNS]
+
+
+def fetch_injuries(season: int) -> pd.DataFrame:
+    """Official weekly injury reports (practice participation + game status)."""
+    path = _download(f"{config.NFLVERSE_BASE}/injuries/injuries_{season}.parquet",
+                     config.RAW_DIR / "injuries" / f"{season}.parquet")
+    df = pd.read_parquet(path)
+    _require(df, INJURY_COLUMNS, "injuries")
+    return df[INJURY_COLUMNS]
+
+
+def fetch_rosters(season: int) -> pd.DataFrame:
+    """Weekly rosters with each player's status (active, reserve/IR, inactive, ...)."""
+    path = _download(f"{config.NFLVERSE_BASE}/weekly_rosters/roster_weekly_{season}.parquet",
+                     config.RAW_DIR / "rosters" / f"{season}.parquet")
+    df = pd.read_parquet(path)
+    _require(df, ROSTER_COLUMNS, "rosters")
+    return df[ROSTER_COLUMNS]

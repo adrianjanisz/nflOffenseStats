@@ -25,6 +25,9 @@ def start() -> None:
     # Extra runs after Monday Night Football once stat corrections settle.
     s.add_job(_refresh, CronTrigger(day_of_week="tue,wed", hour=13, minute=0,
                                     timezone=config.TIMEZONE), id="post_mnf")
+    # Friday evening: final injury report game statuses (Out/Doubtful/Questionable) are out by then.
+    s.add_job(_refresh, CronTrigger(day_of_week="fri", hour=18, minute=0, timezone=config.TIMEZONE),
+              id="friday_injuries")
     s.start()
     _scheduler = s
     log.info("scheduler started: %s", [str(j.trigger) for j in s.get_jobs()])
