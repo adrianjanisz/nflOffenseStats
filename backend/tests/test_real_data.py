@@ -85,6 +85,10 @@ def test_head_to_head_every_game_of_next_week(real):
                 assert m["off"] is not None and 1 <= m["off_rank"] <= 32
                 assert m["def"] is not None and 1 <= m["def_rank"] <= 32
             assert side["players"]
+        o = h["td_outlook"]
+        assert len(o["teams"]) == 2 and 0 < len(o["players"]) <= 10
+        probs = [p["td_prob"] for p in o["players"]]
+        assert probs == sorted(probs, reverse=True) and all(0 < p < 1 for p in probs)
     for week in (1, 18):
         get(client, "headtohead", week=week)
 

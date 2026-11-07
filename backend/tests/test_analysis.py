@@ -82,3 +82,17 @@ def test_week_one_has_schedule_but_no_stats():
     rows = matchups.matchups(SEASON, 1, "RB")
     assert {r["team"] for r in rows} == {"AAA", "BBB"}
     assert all("score" not in r and "team_rz_drives_pg" not in r for r in rows)
+
+
+def test_td_outlook_splits_team_tds_across_players():
+    from app.analysis import headtohead
+    o = headtohead.head_to_head(SEASON, 2, "G2")["td_outlook"]
+    aaa = next(t for t in o["teams"] if t["team"] == "AAA")
+    assert aaa["exp_tds"] > 0
+    players = [p for p in o["players"] if p["team"] == "AAA"]
+    # Red zone and yards shares each add up to 1, so player projections add up to the team's.
+    assert sum(p["exp_tds"] for p in players) == pytest.approx(aaa["exp_tds"], abs=0.01)
+    assert players[0]["player_id"] == "RB1"
+    probs = [p["td_prob"] for p in o["players"]]
+    assert probs == sorted(probs, reverse=True) and all(0 < p < 1 for p in probs)
+    assert headtohead.head_to_head(SEASON, 1)["td_outlook"] is None  # no earlier games

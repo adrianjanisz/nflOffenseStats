@@ -5,7 +5,7 @@ Like the matchups table, all stats come from games before the selected week.
 import numpy as np
 import pandas as pd
 
-from . import fpa, matchups, redzone
+from . import fpa, matchups, redzone, tdscorers
 from .common import rank_desc
 
 POSITIONS = ["QB", "RB", "WR", "TE"]
@@ -110,4 +110,6 @@ def head_to_head(season: int, week: int, game_id: str | None = None, last_n: int
             "implied_pts": base.get("implied_pts"), "spread": base.get("spread"),
             "metrics": metrics, "positions": positions, "players": players,
         })
+
+    result["td_outlook"] = tdscorers.game_td_outlook(season, week, result["sides"], last_n, tables)
     return result

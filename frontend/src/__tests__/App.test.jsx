@@ -22,6 +22,11 @@ test("opens on Head-to-Head with logos on the outside of each team", async () =>
   expect(screen.getByRole("heading", { name: "BUF offense vs MIN defense" })).toBeTruthy();
   expect(screen.getByRole("heading", { name: "MIN offense vs BUF defense" })).toBeTruthy();
   expect(screen.getByText("BUF Runner")).toBeTruthy();
+
+  const outlook = screen.getByRole("heading", { name: "Anytime TD Outlook" }).closest(".td-outlook");
+  expect(within(outlook).getByText("Top Scorer")).toBeTruthy();
+  expect(within(outlook).getByText("61%")).toBeTruthy();
+  expect(within(outlook).getByText(/2\.9 projected TDs/)).toBeTruthy();
   expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(
     expect.arrayContaining(["Head-to-Head", "Matchups", "Red Zone"])
   );

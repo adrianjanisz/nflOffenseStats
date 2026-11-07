@@ -193,6 +193,73 @@ function SidePanel({ side }) {
   );
 }
 
+function TdOutlook({ outlook }) {
+  if (!outlook) return null;
+  return (
+    <div className="card td-outlook">
+      <div className="td-head">
+        <h2>Anytime TD Outlook</h2>
+        <div className="td-teams">
+          {outlook.teams.map((t) => (
+            <span key={t.team} title={`${t.exp_rz_tds} from red zone drives + ${t.exp_long_tds} from longer plays`}>
+              <img src={logoUrl(t.team)} alt="" className="td-logo" />
+              <b>{t.team}</b> {t.exp_tds.toFixed(1)} projected TDs
+            </span>
+          ))}
+        </div>
+      </div>
+      <p className="muted small">
+        Top 10 players most likely to score a rushing or receiving TD in this game. Each team's projected TDs come from
+        both teams' red zone trips and TD rates (blended with the Vegas total), then get split by each player's red zone
+        carries and targets (adjusted for what this defense allows to their position) and share of yards. Only
+        players who played in their team's last game are included.
+      </p>
+      <div className="table-scroll">
+        <table className="mini-table">
+          <thead>
+            <tr>
+              <th className="left">#</th>
+              <th className="left">Player</th>
+              <th className="left" title="Chance to score at least one TD">TD chance</th>
+              <th title="Projected touchdowns">Proj TDs</th>
+              <th title="Red zone carries per game">RZ carries/g</th>
+              <th title="Red zone targets per game">RZ tgts/g</th>
+              <th title="Share of the team's red zone scoring chances, after the matchup adjustment">RZ share</th>
+              <th title="Share of the team's rushing + receiving yards">Yards share</th>
+              <th title="How much this defense funnels red zone work to the position (1.00 = league average)">Matchup</th>
+              <th title="Rushing + receiving TDs in the selected window">TDs</th>
+            </tr>
+          </thead>
+          <tbody>
+            {outlook.players.map((p, i) => (
+              <tr key={p.player_id}>
+                <td className="left muted">{i + 1}</td>
+                <td className="left">
+                  <img src={logoUrl(p.team)} alt="" className="td-logo" />
+                  <b>{p.player_name}</b> <span className="muted small">{p.position}</span>
+                </td>
+                <td className="left">
+                  <div className="td-bar" title={`${(p.td_prob * 100).toFixed(1)}%`}>
+                    <div className="td-bar-fill" style={{ width: `${Math.round(p.td_prob * 100)}%` }} />
+                    <span>{Math.round(p.td_prob * 100)}%</span>
+                  </div>
+                </td>
+                <td>{p.exp_tds.toFixed(2)}</td>
+                <td>{p.rz_att_pg.toFixed(1)}</td>
+                <td>{p.rz_tar_pg.toFixed(1)}</td>
+                <td>{pct(p.rz_share)}</td>
+                <td>{pct(p.yard_share)}</td>
+                <td>{p.matchup_factor.toFixed(2)}×</td>
+                <td>{p.tds}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 export default function HeadToHead({ season, status, reloadKey }) {
   const [week, setWeek] = useState(null);
   const [gameId, setGameId] = useState("");
@@ -241,6 +308,7 @@ export default function HeadToHead({ season, status, reloadKey }) {
               <SidePanel key={s.team} side={s} />
             ))}
           </div>
+          <TdOutlook outlook={data.td_outlook} />
         </>
       )}
       {data && !data.game && <div className="notice">No games scheduled for this week.</div>}

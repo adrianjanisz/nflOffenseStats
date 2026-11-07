@@ -46,5 +46,12 @@ export function h2hPayload(away = "BUF", home = "MIN") {
     game: { game_id, away_team: away, home_team: home, gameday: "2026-11-15", gametime: "13:00",
             away_score: null, home_score: null, spread_line: 3.5, total_line: 45.5, roof: "dome", stadium: "Stadium" },
     sides: [side(away, home, false), side(home, away, true)],
+    td_outlook: {
+      teams: [{ team: away, exp_tds: 2.4, exp_rz_tds: 1.9, exp_long_tds: 0.5 },
+              { team: home, exp_tds: 2.9, exp_rz_tds: 2.3, exp_long_tds: 0.6 }],
+      players: [{ player_id: "p1", player_name: "Top Scorer", team: home, opp: away, position: "RB",
+                  td_prob: 0.61, exp_tds: 0.94, rz_att_pg: 3.2, rz_tar_pg: 0.5, rz_share: 0.4,
+                  yard_share: 0.3, matchup_factor: 1.1, tds: 7 }],
+    },
   };
 }

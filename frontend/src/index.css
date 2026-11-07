@@ -146,3 +146,19 @@ footer { margin-top: 24px; }
   .gh-logo { width: 48px; height: 48px; }
   .gh-team { gap: 8px; }
 }
+
+/* Anytime TD Outlook */
+.td-outlook { margin-top: 16px; }
+.td-outlook h2 { font-size: 16px; margin: 0; }
+.td-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; }
+.td-teams { display: flex; flex-wrap: wrap; gap: 20px; font-size: 13px; }
+.td-teams span { display: inline-flex; align-items: center; gap: 6px; cursor: help; }
+.td-logo { width: 20px; height: 20px; object-fit: contain; vertical-align: middle; margin-right: 6px; }
+.td-teams .td-logo { margin-right: 0; }
+.td-outlook .mini-table { margin-top: 4px; }
+.td-bar {
+  position: relative; width: 140px; height: 20px; border-radius: 4px; background: var(--row-hover); overflow: hidden;
+}
+.td-bar-fill { position: absolute; inset: 0 auto 0 0; background: var(--accent); opacity: 0.55; }
+.td-bar span { position: relative; padding-left: 8px; font-size: 12px; font-weight: 700; line-height: 20px; }
+.table-scroll { overflow-x: auto; }
