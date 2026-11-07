@@ -1,0 +1,31 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+
+# Local data (rebuild with: python -m app.ingest.run_all)
+backend/data/
+*.duckdb
+*.duckdb.wal
+*.part
+
+# Node
+node_modules/
+frontend/dist/
+coverage/
+
+# Secrets / local settings
+.env
+.env.*
+*.local.json
+
+# Logs
+*.log
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

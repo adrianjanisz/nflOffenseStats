@@ -1,0 +1,123 @@
+# NFL Matchup Analyzer
+
+Weekly fantasy matchup analysis: **red zone usage** (red zone drives, RZAtt, RZTar) compared with
+**fantasy points allowed by position**.
+
+- **Backend**: Python / FastAPI + DuckDB (`backend/`)
+- **Frontend**: React + Vite (`frontend/`)
+
+## What's in the app
+
+| Tab | What it shows |
+|---|---|
+| **Head-to-Head** | One game. Each offense against the other team's defense: red zone stats with league ranks (1–32), QB/RB/WR/TE matchup scores, Yahoo FPA, and each team's top red zone players. |
+| **Matchups** | Every game of a week for one position, sorted by matchup score: red zone drives and position usage for the offense, what the opponent allows, Vegas implied points, and Yahoo FPA. |
+| **Red Zone** | League tables for offenses (with next week's opponent) or for what defenses allow, plus player red zone carries, targets and team share. |
+
+All tabs can use the full season or each team's last 3 or 5 games.
+
+## How the data works
+
+```
+nflverse (play-by-play, player stats, schedule) ─┐
+Yahoo points-against page (season to date)  ─────┤→ ingest jobs → backend/data/nfl.duckdb → API → React
+                                                  │  (scheduled daily + Tue/Wed, or "Refresh data")
+```
+
+- Ingest jobs (`backend/app/ingest/run_all.py`) download each source, validate it, and replace that season's rows
+  in DuckDB. Each source runs on its own, so if one fails the others still update and the app keeps showing the
+  last good data. Every run is logged in the `ingest_runs` table.
+- The API only reads from DuckDB, so it never scrapes or downloads during a request.
+- `backend/data/` is git-ignored. Run the ingest command to rebuild it at any time.
+- The scheduler runs inside the API process: every day at 7:00 ET, plus Tue/Wed at 13:00 ET (after Monday night).
+  Turn it off with `NFL_SCHEDULER=0`.
+
+### Sources
+- [nflverse](https://github.com/nflverse/nflverse-data): free, open NFL data that updates nightly during the
+  season. It is the primary source for red zone stats and weekly fantasy points allowed (FPA).
+- Yahoo `f1/pointsagainst`: season-to-date only, and it has no official API. It is used as a cross-check
+  and fetched a few times a day at most.
+
+### Definitions
+- **Red zone**: a snap at the opponent's 20 or closer (`yardline_100 <= 20`).
+- **RZ drive**: a drive with at least one red zone snap. **RZ TD%** = RZ drives that ended in a TD.
+- **RZAtt**: red zone rush attempts (including QB scrambles). **RZTar**: red zone targets (sacks excluded).
+  Kneels, spikes, 2-point tries and nullified plays are excluded.
+- **FPA**: Yahoo half-PPR scoring (`backend/app/config.py` → `SCORING`). It matches Yahoo's numbers closely.
+  Small gaps come from players that Yahoo and nflverse list at different positions.
+- **Matchup score (0–100)**: the average league percentile of the opponent's FPA (season and last 4 games), the
+  opponent's red zone drives and position red zone opportunities allowed, the offense's red zone drives and
+  position red zone opportunities, and the Vegas implied team total. Every input uses only games **before** the
+  selected week.
+
+## Setup (Windows)
+
+Requires Python 3.11+ and Node.js 22+.
+
+```bash
+cd backend
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+python -m app.ingest.run_all --season 2026
+uvicorn app.main:app --reload --port 8000
+```
+
+In a second terminal:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:5173.
+
+Notes:
+- Only one process can open `nfl.duckdb` at a time. While the API is running, update data with the
+  **Refresh data** button instead of the ingest command (or stop the API first).
+- The API doesn't pick up backend code changes unless it was started with `--reload`.
+
+## Tests
+
+```bash
+cd backend
+.venv\Scripts\python -m pytest
+```
+
+```bash
+cd frontend
+npm test
+```
+
+| Suite | What it covers |
+|---|---|
+| `backend/tests/test_analysis.py` | red zone counting rules, fantasy scoring, last-N windows with byes, matchups, head-to-head (on a small hand-built season) |
+| `backend/tests/test_api.py` | every route responds (with data and for a season with no data), bad input is rejected with 422, refresh behaviour |
+| `backend/tests/test_ingest.py` | a failing source is logged and keeps the last good data, re-runs don't duplicate rows, schema changes are detected |
+| `backend/tests/test_yahoo.py` | Yahoo page parser against a saved copy of the page, plus half-PPR scoring matching Yahoo |
+| `backend/tests/test_real_data.py` | runs the real ingest on the files in `backend/data/raw` and calls every endpoint across several weeks and every game of the next week (about 15 s; skipped if no data has been downloaded; deselect with `-m "not realdata"`) |
+| `frontend/src/__tests__/` | sortable table, Head-to-Head rendering and logos, switching games and tabs, backend-down message |
+
+GitHub Actions runs both suites on every push (`.github/workflows/tests.yml`).
+
+## API
+| Route | Purpose |
+|---|---|
+| `GET /api/status` | latest week, next week, last ingest per source |
+| `POST /api/refresh?season=` | run the ingest jobs in the background |
+| `GET /api/headtohead?season&week&game_id&last_n` | one game: both offenses vs the other defense, position scores, red zone players |
+| `GET /api/matchups?season&week&pos&last_n` | weekly matchup table + score |
+| `GET /api/fpa/weekly?season&pos&recent_n` | our FPA by defense, with week-by-week values |
+| `GET /api/fpa/yahoo?season&pos&mode` | Yahoo points against (average/total) |
+| `GET /api/redzone/teams?season&side&last_n` | team red zone stats (offense, or defense allowed) |
+| `GET /api/redzone/players?season&team&last_n` | player RZAtt / RZTar / share of team opportunities |
+| `GET /api/schedule?season&week` | schedule with Vegas lines |
+
+Interactive API docs: http://localhost:8000/docs
+
+## Credits
+
+Play-by-play, player stats and schedules: [nflverse](https://github.com/nflverse/nflverse-data).
+Season points-against: Yahoo Fantasy. Team logos are loaded from ESPN's CDN.
+This is a personal analysis project and isn't affiliated with the NFL, Yahoo or ESPN.
