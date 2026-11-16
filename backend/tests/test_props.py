@@ -30,7 +30,7 @@ def test_game_breakdown(client):
     assert "Most rush yards per game allowed (100.0)" in texts
     for side in body["sides"]:
         assert all(l["tone"] in ("good", "tough", "neutral") for sec in ("outliers", "targets", "run") for l in side[sec])
-        assert all(m["lean"] in ("good", "tough") and m["reason"] for m in side["matchups"])
+        assert all(m["lean"] in ("good", "average", "tough") and m["reason"] for m in side["matchups"])
     # Players who are out never get a matchup (WR1 is Out, RB2 is on reserve/IR)
     flagged = {m["player_id"] for side in body["sides"] for m in side["matchups"]}
     assert not flagged & {"WR1", "RB2"}
@@ -39,3 +39,32 @@ def test_game_breakdown(client):
 def test_week_one_has_no_breakdown(client):
     body = client.get("/api/props", params={"season": SEASON, "week": 1}).json()
     assert body["game"] is not None and body["sides"] == []
+
+
+def test_key_players_always_listed(client):
+    """AAA's key players show up whatever the matchup: RB1 (20 carries) and NEW1 (traded in, 6 targets)."""
+    body = client.get("/api/props", params={"season": SEASON, "week": 2, "game_id": "G2"}).json()
+    aaa = next(s for s in body["sides"] if s["offense"] == "AAA")["matchups"]
+    rows = {(m["player_id"], m["stat"]) for m in aaa}
+    assert ("RB1", "Rushing yards") in rows and ("RB1", "Receiving yards") in rows
+    assert ("NEW1", "Receiving yards") in rows and ("NEW1", "Receptions") in rows
+    order = [m["player_id"] for m in aaa]
+    assert order.index("RB1") < order.index("NEW1")  # RBs before WRs, each player's rows together
+
+
+def test_lean_labels():
+    """Good = defense ranks top 10 in that stat allowed, Average = 11th-22nd, Tough = bottom 10 (of 32)."""
+    import pandas as pd
+    from app.analysis import props
+    teams = [f"T{i}" for i in range(1, 33)]
+    league = pd.DataFrame({"rush_yds": [140.0 - i for i in range(32)], "ypc": [5.0 - i / 20 for i in range(32)]},
+                          index=teams)
+    T = {"def": league, "def_rank": pd.DataFrame({"rush_yds": range(1, 33), "ypc": range(1, 33)}, index=teams)}
+    back = pd.DataFrame({"player_name": ["Lead Back"], "position": ["RB"], "status": [None], "injury": [None],
+                         "carries_pg": [18.0], "rush_yds_pg": [80.0], "targets_pg": [1.0], "receptions_pg": [0.5],
+                         "rec_yds_pg": [4.0], "pass_att_pg": [0.0], "pass_yds_pg": [0.0], "middle_rate": [None],
+                         "deep_rate": [None]}, index=["RB9"])
+    lean = lambda opp: [m["lean"] for m in props._matchups(back, opp, None, T)]  # noqa: E731
+    assert lean("T1") == ["good"] and lean("T10") == ["good"]
+    assert lean("T11") == ["average"] and lean("T22") == ["average"]
+    assert lean("T23") == ["tough"] and lean("T32") == ["tough"]

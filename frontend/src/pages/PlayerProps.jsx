@@ -19,6 +19,8 @@ function Lines({ title, lines }) {
   );
 }
 
+const LEAN_LABEL = { good: "Good", average: "Average", tough: "Tough" };
+
 function Matchups({ matchups, offense }) {
   return (
     <>
@@ -36,8 +38,8 @@ function Matchups({ matchups, offense }) {
               </tr>
             </thead>
             <tbody>
-              {matchups.map((m) => (
-                <tr key={`${m.player_id}-${m.stat}`}>
+              {matchups.map((m, i) => (
+                <tr key={`${m.player_id}-${m.stat}`} className={i > 0 && matchups[i - 1].player_id !== m.player_id ? "pp-new-player" : ""}>
                   <td className="left">
                     <b>{m.player_name}</b> <span className="muted small">{m.position}</span>
                     <StatusBadge status={m.status} injury={m.injury} />
@@ -45,7 +47,12 @@ function Matchups({ matchups, offense }) {
                   <td className="left">{m.stat}</td>
                   <td>{m.avg.toFixed(1)}</td>
                   <td className="left">
-                    <span className={`pp-lean ${m.lean}`}>{m.lean === "good" ? "Good" : "Tough"}</span>
+                    <span
+                      className={`pp-lean ${m.lean}`}
+                      title={`Defense ranks ${m.def_rank} of 32 in ${m.stat.toLowerCase()} allowed (1 = allows the most). Good = top 10, Tough = bottom 10.`}
+                    >
+                      {LEAN_LABEL[m.lean]}
+                    </span>
                   </td>
                   <td className="left pp-why">{m.reason}</td>
                 </tr>
@@ -54,7 +61,7 @@ function Matchups({ matchups, offense }) {
           </table>
         </div>
       ) : (
-        <p className="muted small">No player stands out either way: this defense is middle of the pack against them.</p>
+        <p className="muted small">No games played yet for this offense's players.</p>
       )}
     </>
   );
@@ -116,9 +123,10 @@ export default function PlayerProps({ season, status, week, reloadKey, gameId, s
         <Select label="Game" options={gameOptions} value={data?.game?.game_id ?? gameId} onChange={setGameId} />
       </div>
       <p className="hint">
-        What each defense allows per game with its NFL rank, where the opposing QB and run game like to go, and the
-        players that lines up for. <span className="pp-good">Green</span> = good for the offense's players,{" "}
-        <span className="pp-tough">red</span> = tough. Stats use games before week {data?.week ?? week}. Coverage, slot /
+        What each defense allows per game with its NFL rank, where the opposing QB and run game like to go, and
+        each offense's key players (starting QB, top 2 RBs, top 3 WRs, top TE) rated <b>Good</b> / <b>Average</b> /{" "}
+        <b>Tough</b> by how much the defense allows of that stat (top 10 / middle / bottom 10 in the NFL).{" "}
+        <span className="pp-good">Green</span> = good for the offense's players, <span className="pp-tough">red</span> = tough. Stats use games before week {data?.week ?? week}. Coverage, slot /
         outside alignment and run scheme aren't available for free, so targets over the middle, deep targets and inside
         / outside runs stand in for them. No sportsbook lines are used.
       </p>

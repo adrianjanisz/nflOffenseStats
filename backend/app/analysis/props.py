@@ -21,8 +21,10 @@ from .headtohead import games_for_week
 REC_POSITIONS = ["RB", "WR", "TE"]
 DEEP_AIR_YARDS = 15
 GOOD_RANK, TOUGH_RANK = 10, 23      # top 10 most allowed = good matchup; bottom 10 = tough
-MIN_TARGETS = {"WR": 4.0, "TE": 3.5, "RB": 2.5}
-MIN_CARRIES = 8.0
+# Key players: the starting QB, top 2 RBs (by carries + targets), top 3 WRs and top TE (by targets),
+# each with at least this much per game. A stat is shown when the role is real enough for it.
+KEY_MIN = {"RB": 5.0, "WR": 2.5, "TE": 2.0}
+MIN_TARGETS = {"WR": 2.5, "TE": 2.0, "RB": 2.5}
 
 
 def _ordinal(n: int) -> str:
@@ -212,26 +214,51 @@ def _players(season: int, week: int, team: str, live: bool, T: dict) -> pd.DataF
     return per[~per["status"].isin(tdscorers.UNAVAILABLE)]
 
 
-def _matchups(players: pd.DataFrame, opp: str, qb_name: str | None, T: dict) -> list[dict]:
+def _key_players(players: pd.DataFrame, qb_name: str | None) -> pd.DataFrame:
+    """The players people bet on: starting QB, top 2 RBs, top 3 WRs and top TE (each with a real role)."""
     if players.empty:
+        return players
+    p = players.assign(touches_pg=players["carries_pg"] + players["targets_pg"])
+    picks = []
+    if qb_name:
+        picks.append(p[(p["position"] == "QB") & (p["player_name"].map(name_key) == name_key(qb_name))].head(1))
+    for pos, n, col in (("RB", 2, "touches_pg"), ("WR", 3, "targets_pg"), ("TE", 1, "targets_pg")):
+        group = p[(p["position"] == pos) & (p[col] >= KEY_MIN[pos])]
+        picks.append(group.sort_values(col, ascending=False).head(n))
+    return pd.concat(picks) if picks else p.iloc[0:0]
+
+
+def _matchups(players: pd.DataFrame, opp: str, qb_name: str | None, T: dict) -> list[dict]:
+    """One row per key player and stat, labelled Good / Average / Tough by the opposing defense's NFL rank."""
+    key = _key_players(players, qb_name)
+    if key.empty:
         return []
     d, r, n = T["def"].loc[opp], T["def_rank"].loc[opp], len(T["def"])
     out = []
 
-    def add(p, pid, stat, avg, rank, reason, extra=""):
-        if pd.isna(rank):
+    def add(order, p, pid, stat, avg, rank, reason, extra=""):
+        if pd.isna(rank) or pd.isna(avg):
             return
         rank = int(rank)
-        lean = "good" if rank <= GOOD_RANK else "tough" if rank >= TOUGH_RANK - (32 - n) else None
-        if lean:
-            out.append({"player_id": pid, "player_name": p["player_name"], "position": p["position"],
-                        "status": p["status"], "injury": p["injury"], "stat": stat, "avg": round(float(avg), 1),
-                        "lean": lean, "def_rank": rank, "reason": reason + extra,
-                        "strength": (GOOD_RANK + 1 - rank) if lean == "good" else (rank - TOUGH_RANK + 1)})
+        lean = "good" if rank <= GOOD_RANK else "tough" if rank >= TOUGH_RANK - (32 - n) else "average"
+        out.append({"player_id": pid, "player_name": p["player_name"], "position": p["position"],
+                    "status": p["status"], "injury": p["injury"], "stat": stat, "avg": round(float(avg), 1),
+                    "lean": lean, "def_rank": rank, "reason": reason + extra, "order": order})
 
-    for pid, p in players.iterrows():
+    for order, (pid, p) in enumerate(key.iterrows()):
         pos = p["position"]
-        if pos in REC_POSITIONS and p["targets_pg"] >= MIN_TARGETS[pos]:
+        if pos == "QB":
+            add(order, p, pid, "Passing yards", p["pass_yds_pg"], r["pass_yds"],
+                f"{p['pass_att_pg']:.1f} pass attempts a game. {opp} allows the {_rank_words(int(r['pass_yds']), n)} "
+                f"pass yards ({d['pass_yds']:.1f} a game) on the {_rank_words(int(r['pass_att']), n)} attempts "
+                f"({d['pass_att']:.1f}).")
+            continue
+        if pos == "RB" and p["carries_pg"] >= KEY_MIN["RB"]:
+            add(order, p, pid, "Rushing yards", p["rush_yds_pg"], r["rush_yds"],
+                f"{p['carries_pg']:.1f} carries a game. {opp} allows the {_rank_words(int(r['rush_yds']), n)} rush "
+                f"yards ({d['rush_yds']:.1f} a game) and the {_rank_words(int(r['ypc']), n, 'highest', 'lowest')} "
+                f"yards per carry ({d['ypc']:.2f}).")
+        if p["targets_pg"] >= MIN_TARGETS[pos]:
             extra = ""
             if pd.notna(p["middle_rate"]) and p["middle_rate"] >= 0.30 and r["middle_rate"] <= GOOD_RANK:
                 extra += (f" {p['middle_rate']:.0%} of his targets are over the middle, where {opp} allows the "
@@ -240,19 +267,13 @@ def _matchups(players: pd.DataFrame, opp: str, qb_name: str | None, T: dict) -> 
                 extra += (f" {p['deep_rate']:.0%} of his targets are deep, where {opp} allows the "
                           f"{_rank_words(int(r['deep_rate']), n, 'highest', 'lowest')} rate.")
             base = f"{p['targets_pg']:.1f} targets a game. {opp} allows the "
-            add(p, pid, "Receiving yards", p["rec_yds_pg"], r[f"rec_yds_{pos}"],
-                base + f"{_rank_words(int(r[f'rec_yds_{pos}']), n)} {pos} receiving yards ({d[f'rec_yds_{pos}']:.1f} a game).", extra)
-            add(p, pid, "Receptions", p["receptions_pg"], r[f"rec_{pos}"],
-                base + f"{_rank_words(int(r[f'rec_{pos}']), n)} {pos} receptions ({d[f'rec_{pos}']:.1f} a game).")
-        if pos == "RB" and p["carries_pg"] >= MIN_CARRIES:
-            add(p, pid, "Rushing yards", p["rush_yds_pg"], r["rush_yds"],
-                f"{p['carries_pg']:.1f} carries a game. {opp} allows the {_rank_words(int(r['rush_yds']), n)} rush yards "
-                f"({d['rush_yds']:.1f} a game) and the {_rank_words(int(r['ypc']), n, 'highest', 'lowest')} yards per carry ({d['ypc']:.2f}).")
-        if pos == "QB" and qb_name and name_key(p["player_name"]) == name_key(qb_name) and p["pass_att_pg"] >= 15:
-            add(p, pid, "Passing yards", p["pass_yds_pg"], r["pass_yds"],
-                f"{p['pass_att_pg']:.1f} pass attempts a game. {opp} allows the {_rank_words(int(r['pass_yds']), n)} pass yards "
-                f"({d['pass_yds']:.1f} a game) on the {_rank_words(int(r['pass_att']), n)} attempts ({d['pass_att']:.1f}).")
-    out.sort(key=lambda m: (m["lean"] != "good", -m["strength"], -m["avg"]))
+            add(order, p, pid, "Receiving yards", p["rec_yds_pg"], r[f"rec_yds_{pos}"],
+                base + f"{_rank_words(int(r[f'rec_yds_{pos}']), n)} {pos} receiving yards "
+                f"({d[f'rec_yds_{pos}']:.1f} a game).", extra)
+            if pos != "RB":
+                add(order, p, pid, "Receptions", p["receptions_pg"], r[f"rec_{pos}"],
+                    base + f"{_rank_words(int(r[f'rec_{pos}']), n)} {pos} receptions ({d[f'rec_{pos}']:.1f} a game).")
+    out.sort(key=lambda m: m["order"])  # player by player: QB, RBs, WRs, TE
     return out
 
 

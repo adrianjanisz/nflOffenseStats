@@ -246,3 +246,6 @@ button.injuries .small { font-weight: 600; opacity: 0.85; margin-left: 4px; }
 .pp-side { min-width: 0; }  /* let the two cards share the width instead of growing past the screen */
 .pp-matchups td, .pp-matchups th { white-space: normal; }
 .pp-matchups td.pp-why { min-width: 0; }
+.pp-lean { cursor: help; }
+.pp-lean.average { background: var(--row-hover); color: var(--muted); border: 1px solid var(--border); }
+.pp-matchups tr.pp-new-player td { border-top: 2px solid var(--border); }

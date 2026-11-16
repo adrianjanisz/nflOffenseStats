@@ -185,7 +185,9 @@ test("Player Props view shows each defense's breakdown and player matchups for o
     notes: [`Mini-bye for ${offense} (11 days of rest).`],
     matchups: defense === "BUF"
       ? [{ player_id: "w1", player_name: "Fast Receiver", position: "WR", status: null, injury: null,
-           stat: "Receiving yards", avg: 61.2, lean: "good", def_rank: 6, reason: "5.0 targets a game. BUF allows the 6th most." }]
+           stat: "Receiving yards", avg: 61.2, lean: "good", def_rank: 6, reason: "5.0 targets a game. BUF allows the 6th most." },
+         { player_id: "r1", player_name: "Lead Back", position: "RB", status: null, injury: null,
+           stat: "Rushing yards", avg: 74.0, lean: "average", def_rank: 13, reason: "17.0 carries a game. BUF allows the 13th most." }]
       : [],
   });
   const fetchMock = mockApi({
@@ -204,7 +206,9 @@ test("Player Props view shows each defense's breakdown and player matchups for o
   const row = screen.getByText("Fast Receiver").closest("tr");
   expect(within(row).getByText("Good")).toBeTruthy();
   expect(within(row).getByText("61.2")).toBeTruthy();
-  expect(screen.getByText(/No player stands out either way/)).toBeTruthy(); // MIN defense side has no flags
+  const avg = within(screen.getByText("Lead Back").closest("tr")).getByText("Average");
+  expect(avg.getAttribute("title")).toMatch(/ranks 13 of 32 in rushing yards allowed/); // middle-of-the-pack still shown
+  expect(screen.getByText(/No games played yet for this offense's players/)).toBeTruthy(); // MIN defense side: no rows
   expect(screen.getByLabelText("Game")).toBeTruthy(); // one game at a time
   expect(fetchMock.mock.calls.some(([u]) => String(u).startsWith("/api/props"))).toBe(true);
 });

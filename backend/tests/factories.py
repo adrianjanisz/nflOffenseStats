@@ -58,11 +58,12 @@ def seed():
         return row
 
     db.replace_season("player_week", SEASON, pd.DataFrame([
-        pw("RB1", "RB", "AAA", "BBB", rushing_yards=100, rushing_tds=1, receptions=2, receiving_yards=10),
+        pw("RB1", "RB", "AAA", "BBB", carries=20, rushing_yards=100, rushing_tds=1, targets=3, receptions=2,
+           receiving_yards=10),
         pw("WR1", "WR", "AAA", "BBB", receptions=5, receiving_yards=60),
         pw("TE1", "TE", "AAA", "BBB"),
         pw("RB2", "RB", "BBB", "AAA", rushing_yards=40, rushing_fumbles_lost=1),
-        pw("NEW1", "WR", "BBB", "AAA", receptions=4, receiving_yards=50, receiving_tds=1),  # traded to AAA before week 2
+        pw("NEW1", "WR", "BBB", "AAA", targets=6, receptions=4, receiving_yards=50, receiving_tds=1),  # traded to AAA before week 2
     ]))
     db.replace_season("yahoo_fpa", SEASON, pd.DataFrame([
         {"season": SEASON, "pos": "RB", "mode": "average", "team": t, "rank": rank, "pts_against": pts,
