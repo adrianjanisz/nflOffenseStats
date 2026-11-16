@@ -36,7 +36,7 @@ test("opens on Head-to-Head with logos on the outside of each team", async () =>
   expect(within(injuryTable).getByText(/Questionable · still ranked/)).toBeTruthy();
   expect(within(injuryTable).getByText("Hamstring")).toBeTruthy();
   expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(
-    expect.arrayContaining(["Head-to-Head", "Matchups"])
+    expect.arrayContaining(["Head-to-Head", "Fantasy Matchups"])
   );
 });
 
@@ -87,7 +87,7 @@ test("Matchups grid shows a score for every position and opens a game on click",
   await screen.findByText("BUF", { selector: ".gh-abbr" });
   expect(screen.queryByRole("button", { name: "Red Zone" })).toBeNull(); // tab removed
 
-  fireEvent.click(screen.getByRole("button", { name: "Matchups" }));
+  fireEvent.click(screen.getByRole("button", { name: "Fantasy Matchups" }));
   const table = (await screen.findByText("88")).closest("table");
   const headers = within(table).getAllByRole("columnheader").map((h) => h.textContent);
   expect(headers).toEqual(expect.arrayContaining(["Team", "Opp", "Implied pts", "QB", "RB", "WR", "TE"]));

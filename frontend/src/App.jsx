@@ -5,7 +5,7 @@ import HeadToHead from "./pages/HeadToHead.jsx";
 
 const TABS = [
   { id: "h2h", label: "Head-to-Head", Page: HeadToHead },
-  { id: "matchups", label: "Matchups", Page: Matchups },
+  { id: "matchups", label: "Fantasy Matchups", Page: Matchups },
 ];
 
 function lastUpdated(status) {
@@ -73,7 +73,7 @@ export default function App() {
       <header className="topbar">
         <div className="brand">
           <h1>NFL Matchup Analyzer</h1>
-          <span className="muted">Red zone usage × fantasy points allowed</span>
+          <span className="muted">Weekly fantasy matchups and anytime TD projections</span>
         </div>
         <nav className="tabs">
           {TABS.map((t) => (

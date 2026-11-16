@@ -1,7 +1,8 @@
 # NFL Matchup Analyzer
 
-Weekly fantasy matchup analysis: **red zone usage** (red zone drives, RZAtt, RZTar) compared with
-**fantasy points allowed by position**.
+Weekly fantasy matchups and anytime TD projections for the current NFL week: a 0–100 fantasy matchup score for
+every team's QBs, RBs, WRs and TEs, and a game-by-game breakdown of who is most likely to score a touchdown, built
+from Vegas lines, red zone usage, fantasy production and live injury news.
 
 - **Backend**: Python / FastAPI + DuckDB (`backend/`)
 - **Frontend**: React + Vite (`frontend/`)
@@ -11,7 +12,7 @@ Weekly fantasy matchup analysis: **red zone usage** (red zone drives, RZAtt, RZT
 | Tab | What it shows |
 |---|---|
 | **Head-to-Head** | One game. Each offense against the other team's defense: red zone stats with league ranks (1–32), QB/RB/WR/TE matchup scores, Yahoo FPA, each team's top red zone players, and an **Anytime TD Outlook**: the 10 players most likely to score, plus the notable players who are out or on the injury report (model explained in `backend/app/analysis/tdscorers.py`). |
-| **Matchups** | Every team playing this week in one grid, with a 0–100 fantasy matchup score for its QBs, RBs, WRs and TEs (hover a score for how it was built, click a row to open the game in Head-to-Head). |
+| **Fantasy Matchups** | Every team playing this week in one grid, with a 0–100 fantasy matchup score for its QBs, RBs, WRs and TEs (hover a score for how it was built, click a row to open the game in Head-to-Head). |
 
 Head-to-Head can use the full season or each team's last 3 or 5 games.
 
