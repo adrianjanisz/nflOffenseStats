@@ -27,7 +27,8 @@ test("opens on Head-to-Head with logos on the outside of each team", async () =>
   expect(within(outlook).getAllByText("Top Scorer")).toHaveLength(2); // ranked + on the injury list
   expect(within(outlook).getByText("61%")).toBeTruthy();
   expect(within(outlook).getByText(/2\.9 projected TDs/)).toBeTruthy();
-  expect(within(outlook).getAllByText("Q")[0].getAttribute("title")).toBe("Questionable (Ankle)");
+  expect(within(outlook).getAllByText("Q")[0].getAttribute("title")).toMatch(/^Questionable \(Ankle\)/);
+  expect(within(outlook).getByText("from IND").getAttribute("title")).toMatch(/Joined from IND/); // traded player
 
   // Players who are out are listed under the ranking, not in it.
   const injuryTable = within(outlook).getByText("Hurt Receiver").closest("table");

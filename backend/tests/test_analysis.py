@@ -182,3 +182,13 @@ def test_player_spelled_differently_on_runs_and_catches_is_one_player():
     p = redzone.player_redzone(2094, "AAA")
     assert len(p) == 1
     assert p.iloc[0][["player_id", "player_name", "rz_att", "rz_tar", "rz_opps"]].tolist() == ["BR", "Bi.Robinson", 1, 1, 2]
+
+
+def test_traded_player_counts_games_with_previous_team():
+    from app.analysis import headtohead
+    o = headtohead.head_to_head(SEASON, 2, "G2")["td_outlook"]
+    new = next(p for p in o["players"] if p["player_id"] == "NEW1")
+    assert new["team"] == "AAA" and new["joined_from"] == "BBB"
+    # 50 yards for BBB in 1 game vs RB1's 110 for AAA in the same span: 50 / (110 + 50) of AAA's yards
+    assert new["yard_share"] == pytest.approx(50 / 160, abs=0.001)
+    assert all(p["player_id"] != "NEW1" for p in o["players"] if p["team"] == "BBB")

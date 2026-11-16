@@ -15,6 +15,8 @@ Model (every step uses only games before the selected week, in the chosen window
    or listed Out/Doubtful on the injury report is removed and their work goes to the players still
    available. Questionable players (and players who missed practice before a game status is set) stay
    in, flagged. Without roster data, falls back to players who played in the team's latest game.
+   Players who joined by trade or signing count their games with previous teams too (as per-game rates
+   scaled to this team's games), so they aren't invisible until they build a history with the new team.
 3. Each available player's share:
    - Red zone part: carries and targets, each weighted by how often that kind of red zone play scores
      league-wide, then adjusted for how much the opponent funnels red zone work to the player's
@@ -109,6 +111,17 @@ def _position_factors(dfn_row: pd.Series, league: pd.DataFrame, rates: dict) -> 
         # Small samples swing a lot: pull halfway back toward neutral (1.0).
         factors[p] = float(1 + FACTOR_SHRINK * (raw - 1))
     return factors
+
+
+def _usage(rows: pd.DataFrame) -> pd.DataFrame:
+    """Per player: name, position, rushing+receiving yards and TDs, games played (from player-week rows)."""
+    rows = rows.assign(
+        yards=rows["rushing_yards"].fillna(0) + rows["receiving_yards"].fillna(0),
+        tds=rows["rushing_tds"].fillna(0) + rows["receiving_tds"].fillna(0),
+    ).sort_values("week")
+    return rows.groupby("player_id").agg(
+        player_name=("player_display_name", "last"), position=("position", "last"),
+        yards=("yards", "sum"), tds=("tds", "sum"), games_played=("game_id", "nunique"))
 
 
 def _regressed_td_pct(row: pd.Series, league_pct: float) -> float:
@@ -211,6 +224,7 @@ def game_td_outlook(season: int, week: int, sides: list[dict], last_n: int | Non
 
     live = week == matchups.current_week(season)[0]
     injuries_updated = None
+    all_teams_rz = None  # every player's red zone usage across teams (only needed for traded players)
     teams_out, players_out, injuries_out = [], [], []
     for s in sides:
         team, opp = s["team"], s["opp"]
@@ -232,26 +246,38 @@ def game_td_outlook(season: int, week: int, sides: list[dict], last_n: int | Non
 
         # 2. Candidates and who's available
         tgames = games[games["team"] == team]
-        tpw = pw[(pw["team"] == team) & pw["game_id"].isin(tgames["game_id"]) & pw["position"].isin(POSITIONS)]
-        if tpw.empty:
-            continue
+        n_games = len(tgames)
+        skill = pw["position"].isin(POSITIONS)
+        tpw = pw[(pw["team"] == team) & pw["game_id"].isin(tgames["game_id"]) & skill]
         roster_ids, status_info = _availability(season, week, team)
+        movers = set()
         if roster_ids is not None:
             tpw = tpw[tpw["player_id"].isin(roster_ids)]
-        else:  # no roster data: players who played in the team's latest game
+            # Players who joined by trade/signing: on this roster now, with 2026 games for another team.
+            movers = set(pw.loc[pw["player_id"].isin(roster_ids) & (pw["team"] != team) & skill, "player_id"])
+        elif not tpw.empty:  # no roster data: players who played in the team's latest game
             tpw = tpw[tpw["player_id"].isin(set(tpw.loc[tpw["week"] == tpw["week"].max(), "player_id"]))]
-        if tpw.empty:
+        if tpw.empty and not movers:
             continue
 
-        tpw = tpw.assign(
-            yards=tpw["rushing_yards"].fillna(0) + tpw["receiving_yards"].fillna(0),
-            tds=tpw["rushing_tds"].fillna(0) + tpw["receiving_tds"].fillna(0),
-        ).sort_values("week")
-        per = tpw.groupby("player_id").agg(
-            player_name=("player_display_name", "last"), position=("position", "last"),
-            yards=("yards", "sum"), tds=("tds", "sum"), games_played=("week", "nunique"))
+        per = _usage(tpw)
         rzp = redzone.player_redzone(season, team, through, last_n).set_index("player_id")[["rz_att", "rz_tar"]]
         per = per.join(rzp, how="left")
+        per["joined_from"] = None
+        if movers:
+            # Count a newcomer's games with every team, as per-game rates scaled to this team's games,
+            # so he gets a fair share until he has a history here (his new role may differ).
+            if all_teams_rz is None:
+                all_teams_rz = (redzone.player_redzone(season, None, through, last_n)
+                                .groupby("player_id")[["rz_att", "rz_tar"]].sum())
+            rows = pw[pw["player_id"].isin(movers) & skill].sort_values("week")
+            if last_n:
+                rows = rows.groupby("player_id").tail(last_n)
+            mv = _usage(rows).join(all_teams_rz, how="left")
+            for col in ["yards", "rz_att", "rz_tar"]:
+                mv[col] = mv[col].astype(float).fillna(0.0) / mv["games_played"] * n_games
+            mv["joined_from"] = rows[rows["team"] != team].groupby("player_id")["team"].last()
+            per = pd.concat([per.drop(index=list(movers), errors="ignore"), mv])
         per[["rz_att", "rz_tar"]] = per[["rz_att", "rz_tar"]].astype(float).fillna(0.0)  # none if no RZ plays
         if live:  # Sleeper only describes "now", so only use it for the current week
             injuries_updated = _apply_sleeper(season, team, per, status_info) or injuries_updated
@@ -277,12 +303,12 @@ def game_td_outlook(season: int, week: int, sides: list[dict], last_n: int | Non
                                   (1 - PLAYER_SHRINK) * raw + PLAYER_SHRINK * per["position"].map(pos_lam), 0.0)
         per["td_prob"] = 1 - np.exp(-per["exp_tds"])
 
-        n_games = len(tgames)
         for pid, r in per.iterrows():
             info = status_info.get(pid, {})
             base = {"player_id": pid, "player_name": r["player_name"], "team": team, "opp": opp,
                     "position": r["position"], "status": info.get("status"), "injury": info.get("injury"),
                     "status_source": info.get("source"),
+                    "joined_from": r["joined_from"] if isinstance(r["joined_from"], str) else None,
                     "tds": int(r["tds"])}
             if r["available"]:
                 players_out.append({

@@ -68,7 +68,8 @@ Yahoo points-against page (season to date)  ─────┤→ ingest jobs �
 - **Anytime TD Outlook**: team TDs from the Vegas implied total (red zone stats when there's no line), split by each
   player's red zone carries/targets and share of yards, pulled 30% toward the position average. Out, Doubtful,
   reserve/IR and inactive players are removed and their work goes to teammates; Questionable players stay in,
-  flagged.
+  flagged. Traded/signed players count their games with previous teams (as per-game rates) until they
+  have a history with the new team, shown with a "from IND"-style badge.
 
 ## Setup (Windows)
 

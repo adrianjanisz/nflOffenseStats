@@ -1,7 +1,8 @@
 """A tiny hand-built season (2099) used by the analysis and API tests.
 
 AAA hosts BBB in week 1 (played); BBB hosts AAA in week 2 (unplayed, has Vegas lines).
-Week 2 injury report / rosters: WR1 (AAA) Out, RB1 (AAA) Questionable, RB2 (BBB) on reserve/IR.
+Week 2 injury report / rosters: WR1 (AAA) Out, RB1 (AAA) Questionable, RB2 (BBB) on reserve/IR,
+NEW1 played week 1 for BBB and is on AAA's week 2 roster (traded).
 """
 import pandas as pd
 
@@ -61,6 +62,7 @@ def seed():
         pw("WR1", "WR", "AAA", "BBB", receptions=5, receiving_yards=60),
         pw("TE1", "TE", "AAA", "BBB"),
         pw("RB2", "RB", "BBB", "AAA", rushing_yards=40, rushing_fumbles_lost=1),
+        pw("NEW1", "WR", "BBB", "AAA", receptions=4, receiving_yards=50, receiving_tds=1),  # traded to AAA before week 2
     ]))
     db.replace_season("yahoo_fpa", SEASON, pd.DataFrame([
         {"season": SEASON, "pos": "RB", "mode": "average", "team": t, "rank": rank, "pts_against": pts,
@@ -81,7 +83,8 @@ def seed():
         {"season": SEASON, "week": 2, "game_type": "REG", "team": t, "gsis_id": pid, "full_name": pid,
          "position": pos, "status": st, "status_description_abbr": None}
         for t, pid, pos, st in (("AAA", "RB1", "RB", "ACT"), ("AAA", "WR1", "WR", "ACT"),
-                                ("AAA", "TE1", "TE", "ACT"), ("BBB", "RB2", "RB", "RES"))
+                                ("AAA", "TE1", "TE", "ACT"), ("AAA", "NEW1", "WR", "ACT"),
+                                ("BBB", "RB2", "RB", "RES"))
     ]))
     sched = {c: None for c in SCHEDULE_COLUMNS}
     db.replace_season("schedule", SEASON, pd.DataFrame([

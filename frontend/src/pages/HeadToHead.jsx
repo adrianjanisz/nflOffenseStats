@@ -229,6 +229,14 @@ function TdOutlook({ outlook }) {
                   <img src={logoUrl(p.team)} alt="" className="td-logo" />
                   <b>{p.player_name}</b> <span className="muted small">{p.position}</span>
                   <StatusBadge status={p.status} injury={p.injury} source={p.status_source} />
+                  {p.joined_from && (
+                    <span
+                      className="moved-badge"
+                      title={`Joined from ${p.joined_from} (trade or signing). His games there count too, until he has a history with ${p.team}.`}
+                    >
+                      from {p.joined_from}
+                    </span>
+                  )}
                 </td>
                 <td className="left">
                   <div className="td-bar" title={`${(p.td_prob * 100).toFixed(1)}%`}>

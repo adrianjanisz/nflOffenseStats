@@ -50,7 +50,7 @@ export function h2hPayload(away = "BUF", home = "MIN") {
       teams: [{ team: away, exp_tds: 2.4, exp_rz_tds: 1.9, exp_long_tds: 0.5, source: "vegas" },
               { team: home, exp_tds: 2.9, exp_rz_tds: 2.3, exp_long_tds: 0.6, source: "vegas" }],
       players: [{ player_id: "p1", player_name: "Top Scorer", team: home, opp: away, position: "RB",
-                  status: "Questionable", injury: "Ankle",
+                  status: "Questionable", injury: "Ankle", joined_from: "IND",
                   td_prob: 0.61, exp_tds: 0.94, rz_att_pg: 3.2, rz_tar_pg: 0.5, rz_share: 0.4,
                   yard_share: 0.3, matchup_factor: 1.1, tds: 7 }],
       injuries: [

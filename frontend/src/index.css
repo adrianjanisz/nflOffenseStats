@@ -197,3 +197,9 @@ button.injuries:hover { background: #d946ef; }
 button.injuries:disabled { opacity: 0.6; cursor: default; }
 button.injuries .small { font-weight: 600; opacity: 0.85; margin-left: 4px; }
 .season-label { display: inline-flex; align-items: baseline; gap: 6px; }
+
+.moved-badge {
+  display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 700;
+  line-height: 16px; vertical-align: middle; cursor: help;
+  background: var(--row-selected); color: var(--accent); border: 1px solid var(--accent);
+}
