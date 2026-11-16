@@ -146,3 +146,15 @@ def test_moneyline_view(real):
         for side in ("home", "away"):
             ranks = [v for k, v in g[side]["stats"].items() if k.endswith("_rank")]
             assert ranks and all(1 <= r <= 32 for r in ranks)
+
+
+def test_player_props_every_game(real):
+    client, status = real
+    week = status["current_week"]
+    for g in get(client, "props", week=week)["games"]:
+        p = get(client, "props", week=week, game_id=g["game_id"])
+        assert len(p["sides"]) == 2
+        for side in p["sides"]:
+            lines = side["outliers"] + side["targets"] + side["run"] + side["offense_run"]
+            assert len(lines) >= 20 and all(1 <= l["rank"] <= 32 for l in lines)
+            assert side["qb"] and side["qb"]["name"]

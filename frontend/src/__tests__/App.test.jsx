@@ -172,3 +172,39 @@ test("switching views reuses loaded data instead of fetching again", async () =>
   expect(calls("headtohead")).toBe(h2hBefore);
   expect(calls("moneyline")).toBe(1);
 });
+
+test("Player Props view shows each defense's breakdown and player matchups for one game", async () => {
+  const line = (text, tone = "neutral") => ({ text, tone, rank: 5, value: 1 });
+  const side = (defense, offense) => ({
+    defense, offense,
+    outliers: [line(`6th most WR receiving yards allowed (172.4) ${defense}`, "good")],
+    targets: [line(`5th lowest TE target rate allowed (20.0%) ${defense}`, "tough")],
+    run: [line(`4th lowest yards per carry allowed (3.61) ${defense}`)],
+    offense_run: [line(`4th most rush attempts per game (29.4) ${offense}`)],
+    qb: { name: `${offense} Passer`, status: "Questionable", injury: "Thumb", lines: [line(`5th highest RB target rate (21.7%) ${offense}`)] },
+    notes: [`Mini-bye for ${offense} (11 days of rest).`],
+    matchups: defense === "BUF"
+      ? [{ player_id: "w1", player_name: "Fast Receiver", position: "WR", status: null, injury: null,
+           stat: "Receiving yards", avg: 61.2, lean: "good", def_rank: 6, reason: "5.0 targets a game. BUF allows the 6th most." }]
+      : [],
+  });
+  const fetchMock = mockApi({
+    status: STATUS,
+    headtohead: h2hPayload(),
+    props: { season: 2026, week: 10, games: h2hPayload().games, game: h2hPayload().games[0], sides: [side("BUF", "MIN"), side("MIN", "BUF")] },
+  });
+  render(<App />);
+  await screen.findByText("BUF", { selector: ".gh-abbr" });
+
+  fireEvent.click(screen.getByRole("button", { name: "Player Props" }));
+  expect(await screen.findByRole("heading", { name: "BUF defense vs MIN offense" })).toBeTruthy();
+  expect(screen.getByText(/6th most WR receiving yards allowed \(172\.4\) BUF/).className).toBe("pp-good");
+  expect(screen.getByText(/5th lowest TE target rate allowed \(20\.0%\) BUF/).className).toBe("pp-tough");
+  expect(screen.getByText("MIN Passer")).toBeTruthy();
+  const row = screen.getByText("Fast Receiver").closest("tr");
+  expect(within(row).getByText("Good")).toBeTruthy();
+  expect(within(row).getByText("61.2")).toBeTruthy();
+  expect(screen.getByText(/No player stands out either way/)).toBeTruthy(); // MIN defense side has no flags
+  expect(screen.getByLabelText("Game")).toBeTruthy(); // one game at a time
+  expect(fetchMock.mock.calls.some(([u]) => String(u).startsWith("/api/props"))).toBe(true);
+});

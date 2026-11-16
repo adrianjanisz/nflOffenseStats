@@ -9,7 +9,7 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import config, db
-from .analysis import common, fpa, headtohead, matchups, moneyline, redzone
+from .analysis import common, fpa, headtohead, matchups, moneyline, props, redzone
 from .ingest import run_all
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -144,3 +144,10 @@ def get_moneyline(season: int = config.DEFAULT_SEASON, week: int | None = None):
     """Vegas moneyline odds for every game this week, with key team stats and NFL ranks (no predictions)."""
     week = week or matchups.current_week(season)[0]
     return {"season": season, "week": week, "games": moneyline.week_odds(season, week)}
+
+
+@app.get("/api/props")
+def get_props(season: int = config.DEFAULT_SEASON, week: int | None = None, game_id: str | None = None):
+    """Matchup breakdown for one game: what each defense allows, QB and run tendencies, and player matchups."""
+    week = week or matchups.current_week(season)[0]
+    return props.game_props(season, week, game_id)

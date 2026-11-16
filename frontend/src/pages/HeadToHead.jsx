@@ -5,6 +5,7 @@ import { logoUrl } from "../teams.js";
 import { scoreTooltip } from "../score.js";
 import { Rank, StatusBadge } from "../components/Badges.jsx";
 import Moneyline from "./Moneyline.jsx";
+import PlayerProps from "./PlayerProps.jsx";
 
 const POS_USAGE = { QB: "RZ att+rushes", RB: "RZ carries+tgts", WR: "RZ targets", TE: "RZ targets" };
 
@@ -305,7 +306,7 @@ function InjuryList({ injuries }) {
   );
 }
 
-/** Head-to-Head: switch between the TD Scorers view (one game) and the Moneyline view (whole week). */
+/** Head-to-Head: TD Scorers (one game), Moneyline (whole week) or Player Props (one game). */
 export default function HeadToHead({ season, status, reloadKey, openGame }) {
   const week = status?.current_week; // fixed: the current NFL week (next week opens Tuesday)
   const [view, setView] = useState("td");
@@ -328,6 +329,7 @@ export default function HeadToHead({ season, status, reloadKey, openGame }) {
           options={[
             { value: "td", label: "TD Scorers" },
             { value: "moneyline", label: "Moneyline" },
+            { value: "props", label: "Player Props" },
           ]}
           value={view}
           onChange={setView}
@@ -335,6 +337,8 @@ export default function HeadToHead({ season, status, reloadKey, openGame }) {
       </div>
       {view === "td" ? (
         <TdScorers {...{ season, status, week, reloadKey, gameId, setGameId, win, setWin }} />
+      ) : view === "props" ? (
+        <PlayerProps {...{ season, status, week, reloadKey, gameId, setGameId }} />
       ) : (
         <>
           <div className="controls">

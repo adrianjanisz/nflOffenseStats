@@ -232,3 +232,17 @@ button.injuries .small { font-weight: 600; opacity: 0.85; margin-left: 4px; }
 .ml-table td.ml-label { width: 24%; text-align: center; color: var(--muted); font-size: 12px; cursor: default; }
 .ml-table td.ml-label[title] { cursor: help; text-decoration: underline dotted; }
 @media (max-width: 560px) { .ml-grid { grid-template-columns: 1fr; } }
+
+/* Player Props view */
+.pp-lines { margin: 0; padding-left: 18px; }
+.pp-lines li { padding: 2px 0; }
+.pp-lines li.pp-good, .pp-good { color: #6fd08c; }
+.pp-lines li.pp-tough, .pp-tough { color: #ff8f8f; }
+.pp-lean { display: inline-block; padding: 1px 8px; border-radius: 4px; font-size: 12px; font-weight: 700; }
+.pp-lean.good { background: hsl(130 70% var(--heat-l) / var(--heat-a)); }
+.pp-lean.tough { background: hsl(0 70% var(--heat-l) / var(--heat-a)); }
+.pp-matchups td.pp-why { font-size: 12px; color: var(--muted); }
+.pp-side h2 { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.pp-side { min-width: 0; }  /* let the two cards share the width instead of growing past the screen */
+.pp-matchups td, .pp-matchups th { white-space: normal; }
+.pp-matchups td.pp-why { min-width: 0; }

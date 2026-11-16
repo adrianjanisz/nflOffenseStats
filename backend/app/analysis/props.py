@@ -1,0 +1,333 @@
+"""Player Props view: a matchup breakdown for one game, and the players it points to.
+
+For each defense: what it allows (with NFL ranks), where the opposing QB and offense like to go, the run
+game on both sides, and players whose usage lines up with a weakness ("good") or a strength ("tough").
+
+Everything uses regular-season games before the selected week. Ranks: 1 = most / highest in the NFL.
+
+Not available for free in-season, so not shown: coverage type (zone / MOFO), receiver alignment (slot /
+outside / in-line) and run scheme (zone / gap). Stand-ins from play-by-play: where targets go (middle of
+the field, deep = 15+ air yards) and where runs go (inside = middle or guard gap, outside = tackle or end).
+"""
+import numpy as np
+import pandas as pd
+
+from .. import db
+from ..teams import name_key
+from . import matchups, moneyline, tdscorers
+from .common import positions, rank_desc, team_games
+from .headtohead import games_for_week
+
+REC_POSITIONS = ["RB", "WR", "TE"]
+DEEP_AIR_YARDS = 15
+GOOD_RANK, TOUGH_RANK = 10, 23      # top 10 most allowed = good matchup; bottom 10 = tough
+MIN_TARGETS = {"WR": 4.0, "TE": 3.5, "RB": 2.5}
+MIN_CARRIES = 8.0
+
+
+def _ordinal(n: int) -> str:
+    suffix = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
+
+
+def _rank_words(rank: int, n: int, many: str = "most", few: str = "fewest") -> str:
+    """Rank 1 = most. '4th fewest' reads better than '29th most'."""
+    if rank <= n / 2:
+        return f"{'' if rank == 1 else _ordinal(rank) + ' '}{many}"
+    back = n + 1 - rank
+    return f"{'' if back == 1 else _ordinal(back) + ' '}{few}"
+
+
+def _line(label: str, value: float, rank, n: int, fmt: str = "{:.1f}", words=("most", "fewest"),
+          more_is_good: bool = True) -> dict:
+    """One bullet (None if there's no data). tone: 'good' = favourable for the offense's players, 'tough' = not."""
+    if pd.isna(value) or pd.isna(rank) or not np.isfinite(value):
+        return None
+    rank = min(int(rank), n)
+    tone = "neutral"
+    if rank <= GOOD_RANK:
+        tone = "good" if more_is_good else "tough"
+    elif rank >= TOUGH_RANK - (32 - n):
+        tone = "tough" if more_is_good else "good"
+    text = f"{_rank_words(rank, n, *words).capitalize()} {label} ({fmt.format(value)})"
+    return {"text": text, "rank": rank, "value": round(float(value), 3), "tone": tone}
+
+
+def _tables(season: int, through: int) -> dict:
+    """League-wide per-team tables (offense and defense) used for values and ranks."""
+    games = team_games(season, through)
+    n_games = games.groupby("team").size()
+    pos = positions(season)
+
+    pw = db.query_df("SELECT * FROM player_week WHERE season = ? AND season_type = 'REG' AND week <= ?",
+                     [season, through])
+    num = ["attempts", "passing_yards", "targets", "receptions", "receiving_yards", "carries", "rushing_yards"]
+    pw[num] = pw[num].fillna(0)
+
+    def per_game(key):
+        t = pd.DataFrame(index=n_games.index)
+        g = pw.groupby(key)
+        t["pass_att"] = g["attempts"].sum()
+        t["pass_yds"] = g["passing_yards"].sum()
+        t["targets"] = g["targets"].sum()
+        t["rush_att"] = g["carries"].sum()      # official rushing totals (what box scores show)
+        t["rush_yds"] = g["rushing_yards"].sum()
+        for p in REC_POSITIONS:
+            gp = pw[pw["position"] == p].groupby(key)
+            t[f"rec_{p}"] = gp["receptions"].sum()
+            t[f"rec_yds_{p}"] = gp["receiving_yards"].sum()
+            t[f"tgt_{p}"] = gp["targets"].sum()
+        t = t.fillna(0).div(n_games, axis=0)
+        for p in REC_POSITIONS:
+            t[f"tgt_rate_{p}"] = t[f"tgt_{p}"] / t["targets"].where(t["targets"] > 0)
+        t["ypc"] = t["rush_yds"] / t["rush_att"].where(t["rush_att"] > 0)
+        return t
+
+    off, dfn = per_game("team"), per_game("opponent_team")
+
+    pbp = db.query_df("SELECT * FROM pbp WHERE season = ? AND season_type = 'REG' AND week <= ?", [season, through])
+    for c in ["pass_location", "air_yards", "run_location", "run_gap", "success", "yards_gained"]:
+        if c not in pbp:
+            pbp[c] = np.nan
+    z = lambda c: pbp[c].fillna(0).astype(int)  # noqa: E731
+    live = (z("play_deleted") == 0) & (z("two_point_attempt") == 0) & pbp["posteam"].notna()
+    runs = pbp[live & (z("rush_attempt") == 1) & (z("qb_kneel") == 0) & pbp["yards_gained"].notna()].copy()
+    runs["inside"] = (runs["run_location"] == "middle") | (runs["run_gap"] == "guard")
+    tgts = pbp[live & (z("pass_attempt") == 1) & (z("sack") == 0) & pbp["receiver_player_id"].notna()].copy()
+    tgts["middle"] = tgts["pass_location"] == "middle"
+    tgts["deep"] = tgts["air_yards"] >= DEEP_AIR_YARDS
+    tgts["pos"] = tgts["receiver_player_id"].map(pos)
+    sacks = pbp[live & (z("sack") == 1)]
+
+    for t, key in ((off, "posteam"), (dfn, "defteam")):
+        r = runs.groupby(key)
+        t["rush_success"] = r["success"].mean()
+        t["inside_rate"] = r["inside"].mean()
+        t["ypc_inside"] = runs[runs["inside"]].groupby(key)["yards_gained"].mean()
+        t["ypc_outside"] = runs[~runs["inside"]].groupby(key)["yards_gained"].mean()
+        g = tgts.groupby(key)
+        t["middle_rate"] = g["middle"].mean()
+        t["deep_rate"] = g["deep"].mean()
+        t["sacks"] = sacks.groupby(key).size().reindex(t.index, fill_value=0) / n_games
+
+    rz_off, rz_def = matchups.redzone_tables(season, through + 1)
+    if not rz_def.empty:
+        dfn["rz_td_pct"] = rz_def.set_index("team")["rz_td_pct"]
+        off["rz_td_pct"] = rz_off.set_index("team")["rz_td_pct"]
+
+    def ranks(t):  # 1 = most; a team with no data for a stat gets a neutral middle rank
+        return t.apply(rank_desc).astype(float).fillna((len(t) + 1) // 2).astype(int)
+
+    return {"off": off, "def": dfn, "off_rank": ranks(off), "def_rank": ranks(dfn),
+            "pw": pw, "tgts": tgts, "n_games": n_games, "pos": pos}
+
+
+def _defense_sections(team: str, T: dict) -> dict:
+    d, r, n = T["def"].loc[team], T["def_rank"].loc[team], len(T["def"])
+    L = lambda label, col, **kw: _line(label, d[col], r[col], n, **kw)  # noqa: E731
+    pct = "{:.1%}"
+    outliers = [L("pass attempts allowed", "pass_att"), L("pass yards allowed", "pass_yds")]
+    for p in REC_POSITIONS:
+        outliers += [L(f"{p} receptions allowed", f"rec_{p}"), L(f"{p} receiving yards allowed", f"rec_yds_{p}")]
+    if "rz_td_pct" in d and pd.notna(d.get("rz_td_pct")):
+        outliers.append(L("red zone drive TD rate allowed", "rz_td_pct", fmt=pct, words=("highest", "lowest")))
+    outliers.append(L("sacks per game", "sacks", more_is_good=False))
+
+    hl = ("highest", "lowest")
+    targets = [L(f"{p} target rate allowed", f"tgt_rate_{p}", fmt=pct, words=hl) for p in REC_POSITIONS]
+    targets += [L("rate of targets over the middle allowed", "middle_rate", fmt=pct, words=hl),
+                L("rate of deep targets (15+ air yards) allowed", "deep_rate", fmt=pct, words=hl)]
+
+    run = [L("rush yards per game allowed", "rush_yds"),
+           L("yards per carry allowed", "ypc", fmt="{:.2f}", words=hl),
+           L("rush success rate allowed", "rush_success", fmt=pct, words=hl),
+           L("yards per carry allowed on inside runs", "ypc_inside", fmt="{:.2f}", words=hl),
+           L("yards per carry allowed on outside runs", "ypc_outside", fmt="{:.2f}", words=hl)]
+    keep = lambda lines: [x for x in lines if x]  # noqa: E731
+    return {"outliers": keep(outliers), "targets": keep(targets), "run": keep(run)}
+
+
+def _offense_run(team: str, T: dict) -> list[dict]:
+    o, r, n = T["off"].loc[team], T["off_rank"].loc[team], len(T["off"])
+    L = lambda label, col, **kw: _line(label, o[col], r[col], n, **kw)  # noqa: E731
+    hl = ("highest", "lowest")
+    lines = [L("rush attempts per game", "rush_att"), L("rush yards per game", "rush_yds"),
+             L("yards per carry", "ypc", fmt="{:.2f}", words=hl),
+             L("rush success rate", "rush_success", fmt="{:.1%}", words=hl),
+             L("rate of inside runs", "inside_rate", fmt="{:.1%}", words=hl),
+             L("sacks allowed per game", "sacks", more_is_good=False)]
+    return [x for x in lines if x]
+
+
+def _qb_block(season: int, week: int, team: str, live: bool, T: dict) -> dict | None:
+    """The starting QB and where his throws go, ranked against the 32 team offenses."""
+    qb = moneyline._starting_qb(season, week, team, live)
+    if not qb:
+        return None
+    qbs = T["pw"][T["pw"]["position"] == "QB"].drop_duplicates("player_id")
+    match = qbs[qbs["player_display_name"].map(name_key) == name_key(qb["name"])]
+    lines, attempts = [], 0
+    if not match.empty:
+        throws = T["tgts"][T["tgts"]["passer_player_id"] == match.iloc[0]["player_id"]]
+        attempts = len(throws)
+        if attempts >= 30:
+            n = len(T["off"])
+
+            def vs_league(label, value, col):
+                rank = int((T["off"][col] > value).sum()) + 1
+                return _line(label, value, rank, n, fmt="{:.1%}", words=("highest", "lowest"))
+
+            for p in REC_POSITIONS:
+                lines.append(vs_league(f"{p} target rate", (throws["pos"] == p).mean(), f"tgt_rate_{p}"))
+            lines.append(vs_league("rate of throws over the middle", throws["middle"].mean(), "middle_rate"))
+            lines.append(vs_league("rate of deep throws (15+ air yards)", throws["deep"].mean(), "deep_rate"))
+    return {**qb, "throws": attempts, "lines": [x for x in lines if x]}
+
+
+def _players(season: int, week: int, team: str, live: bool, T: dict) -> pd.DataFrame:
+    """Available skill players on the team with per-game usage (games with any team this season count)."""
+    pw = T["pw"][T["pw"]["position"].isin(["QB", *REC_POSITIONS])]
+    roster_ids, info = tdscorers._availability(season, week, team)
+    if roster_ids is not None:
+        rows = pw[pw["player_id"].isin(roster_ids)]
+    else:
+        latest = pw[pw["team"] == team]
+        rows = latest[latest["player_id"].isin(set(latest.loc[latest["week"] == latest["week"].max(), "player_id"]))]
+    if rows.empty:
+        return pd.DataFrame()
+    rows = rows.sort_values("week")
+    per = rows.groupby("player_id").agg(
+        player_name=("player_display_name", "last"), position=("position", "last"), games=("game_id", "nunique"),
+        targets=("targets", "sum"), receptions=("receptions", "sum"), rec_yds=("receiving_yards", "sum"),
+        carries=("carries", "sum"), rush_yds=("rushing_yards", "sum"),
+        pass_att=("attempts", "sum"), pass_yds=("passing_yards", "sum"))
+    for c in ["targets", "receptions", "rec_yds", "carries", "rush_yds", "pass_att", "pass_yds"]:
+        per[f"{c}_pg"] = per[c] / per["games"]
+    t = T["tgts"][T["tgts"]["receiver_player_id"].isin(per.index)].groupby("receiver_player_id")
+    per["middle_rate"], per["deep_rate"] = t["middle"].mean(), t["deep"].mean()
+    if live:
+        tdscorers._apply_sleeper(season, team, per, info)
+    per["status"] = [info.get(pid, {}).get("status") for pid in per.index]
+    per["injury"] = [info.get(pid, {}).get("injury") for pid in per.index]
+    return per[~per["status"].isin(tdscorers.UNAVAILABLE)]
+
+
+def _matchups(players: pd.DataFrame, opp: str, qb_name: str | None, T: dict) -> list[dict]:
+    if players.empty:
+        return []
+    d, r, n = T["def"].loc[opp], T["def_rank"].loc[opp], len(T["def"])
+    out = []
+
+    def add(p, pid, stat, avg, rank, reason, extra=""):
+        if pd.isna(rank):
+            return
+        rank = int(rank)
+        lean = "good" if rank <= GOOD_RANK else "tough" if rank >= TOUGH_RANK - (32 - n) else None
+        if lean:
+            out.append({"player_id": pid, "player_name": p["player_name"], "position": p["position"],
+                        "status": p["status"], "injury": p["injury"], "stat": stat, "avg": round(float(avg), 1),
+                        "lean": lean, "def_rank": rank, "reason": reason + extra,
+                        "strength": (GOOD_RANK + 1 - rank) if lean == "good" else (rank - TOUGH_RANK + 1)})
+
+    for pid, p in players.iterrows():
+        pos = p["position"]
+        if pos in REC_POSITIONS and p["targets_pg"] >= MIN_TARGETS[pos]:
+            extra = ""
+            if pd.notna(p["middle_rate"]) and p["middle_rate"] >= 0.30 and r["middle_rate"] <= GOOD_RANK:
+                extra += (f" {p['middle_rate']:.0%} of his targets are over the middle, where {opp} allows the "
+                          f"{_rank_words(int(r['middle_rate']), n, 'highest', 'lowest')} rate.")
+            if pd.notna(p["deep_rate"]) and p["deep_rate"] >= 0.25 and r["deep_rate"] <= GOOD_RANK:
+                extra += (f" {p['deep_rate']:.0%} of his targets are deep, where {opp} allows the "
+                          f"{_rank_words(int(r['deep_rate']), n, 'highest', 'lowest')} rate.")
+            base = f"{p['targets_pg']:.1f} targets a game. {opp} allows the "
+            add(p, pid, "Receiving yards", p["rec_yds_pg"], r[f"rec_yds_{pos}"],
+                base + f"{_rank_words(int(r[f'rec_yds_{pos}']), n)} {pos} receiving yards ({d[f'rec_yds_{pos}']:.1f} a game).", extra)
+            add(p, pid, "Receptions", p["receptions_pg"], r[f"rec_{pos}"],
+                base + f"{_rank_words(int(r[f'rec_{pos}']), n)} {pos} receptions ({d[f'rec_{pos}']:.1f} a game).")
+        if pos == "RB" and p["carries_pg"] >= MIN_CARRIES:
+            add(p, pid, "Rushing yards", p["rush_yds_pg"], r["rush_yds"],
+                f"{p['carries_pg']:.1f} carries a game. {opp} allows the {_rank_words(int(r['rush_yds']), n)} rush yards "
+                f"({d['rush_yds']:.1f} a game) and the {_rank_words(int(r['ypc']), n, 'highest', 'lowest')} yards per carry ({d['ypc']:.2f}).")
+        if pos == "QB" and qb_name and name_key(p["player_name"]) == name_key(qb_name) and p["pass_att_pg"] >= 15:
+            add(p, pid, "Passing yards", p["pass_yds_pg"], r["pass_yds"],
+                f"{p['pass_att_pg']:.1f} pass attempts a game. {opp} allows the {_rank_words(int(r['pass_yds']), n)} pass yards "
+                f"({d['pass_yds']:.1f} a game) on the {_rank_words(int(r['pass_att']), n)} attempts ({d['pass_att']:.1f}).")
+    out.sort(key=lambda m: (m["lean"] != "good", -m["strength"], -m["avg"]))
+    return out
+
+
+def _notes(team: str, opp: str, rest, T: dict) -> list[str]:
+    notes = []
+    if rest is not None and not pd.isna(rest):
+        if rest >= 13:
+            notes.append(f"{team} is coming off a bye ({int(rest)} days of rest).")
+        elif rest >= 9:
+            notes.append(f"Mini-bye for {team} ({int(rest)} days of rest).")
+        elif rest <= 5:
+            notes.append(f"Short week for {team} ({int(rest)} days of rest).")
+    o, orank = T["off"].loc[team], T["off_rank"].loc[team]
+    d, drank = T["def"].loc[opp], T["def_rank"].loc[opp]
+    n = len(T["off"])
+    if orank["sacks"] <= 5 or (orank["sacks"] <= 10 and drank["sacks"] <= 10):
+        notes.append(f"Pass rush spot for {opp}: {team} allows the {_rank_words(int(orank['sacks']), n)} sacks a game "
+                     f"({o['sacks']:.1f}); {opp} gets {d['sacks']:.1f} ({_rank_words(int(drank['sacks']), n)}).")
+    if orank["inside_rate"] <= 10 and drank["ypc_inside"] <= 10:
+        notes.append(f"{team} runs inside at the {_rank_words(int(orank['inside_rate']), n, 'highest', 'lowest')} rate "
+                     f"and {opp} allows {d['ypc_inside']:.2f} yards per carry there "
+                     f"({_rank_words(int(drank['ypc_inside']), n, 'highest', 'lowest')}).")
+    if orank["inside_rate"] >= 23 and drank["ypc_outside"] <= 10:
+        notes.append(f"{team} runs outside more than most and {opp} allows {d['ypc_outside']:.2f} yards per carry there "
+                     f"({_rank_words(int(drank['ypc_outside']), n, 'highest', 'lowest')}).")
+    return notes
+
+
+def _json_safe(x):
+    """Replace NaN/inf with None and numpy numbers with plain ones, all the way down."""
+    if isinstance(x, dict):
+        return {k: _json_safe(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_json_safe(v) for v in x]
+    if x is pd.NA:
+        return None
+    if isinstance(x, (float, np.floating)):
+        return float(x) if np.isfinite(x) else None
+    if isinstance(x, np.integer):
+        return int(x)
+    return x
+
+
+def game_props(season: int, week: int, game_id: str | None = None) -> dict:
+    return _json_safe(_game_props(season, week, game_id))
+
+
+def _game_props(season: int, week: int, game_id: str | None = None) -> dict:
+    games = games_for_week(season, week)
+    result = {"season": season, "week": week, "games": games, "game": None, "sides": []}
+    if not games:
+        return result
+    default = next((g for g in games if g["home_score"] is None), games[0])
+    game = next((g for g in games if g["game_id"] == game_id), default)
+    result["game"] = game
+    if week - 1 < 1:
+        return result
+    T = _tables(season, week - 1)
+    live = week == matchups.current_week(season)[0]
+    sched = matchups.schedule(season, week)
+    row = sched[sched["game_id"] == game["game_id"]].iloc[0]
+    rest = {game["away_team"]: row.get("away_rest"), game["home_team"]: row.get("home_rest")}
+
+    # One section per defense, with the offense it faces (same order as the breakdown: away defense first)
+    for dteam, oteam in ((game["away_team"], game["home_team"]), (game["home_team"], game["away_team"])):
+        if dteam not in T["def"].index or oteam not in T["off"].index:
+            continue
+        qb = _qb_block(season, week, oteam, live, T)
+        players = _players(season, week, oteam, live, T)
+        result["sides"].append({
+            "defense": dteam, "offense": oteam,
+            **_defense_sections(dteam, T),
+            "qb": qb,
+            "offense_run": _offense_run(oteam, T),
+            "notes": _notes(oteam, dteam, rest.get(oteam), T),
+            "matchups": _matchups(players, dteam, qb["name"] if qb else None, T),
+        })
+    return result
