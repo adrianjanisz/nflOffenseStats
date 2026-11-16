@@ -14,6 +14,7 @@ PBP_COLUMNS = [
     "rusher_player_id", "rusher_player_name", "receiver_player_id", "receiver_player_name",
     "passer_player_id", "passer_player_name",
     "touchdown", "rush_touchdown", "pass_touchdown", "td_team", "complete_pass",
+    "epa",  # expected points added: team offense/defense efficiency (Moneyline view)
 ]
 
 PLAYER_WEEK_COLUMNS = [
@@ -29,6 +30,7 @@ PLAYER_WEEK_COLUMNS = [
 SCHEDULE_COLUMNS = [
     "game_id", "season", "game_type", "week", "gameday", "weekday", "gametime",
     "away_team", "away_score", "home_team", "home_score", "spread_line", "total_line",
+    "away_moneyline", "home_moneyline",
     "roof", "stadium",
 ]
 

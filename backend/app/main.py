@@ -9,7 +9,7 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import config, db, scheduler
-from .analysis import common, fpa, headtohead, matchups, redzone
+from .analysis import common, fpa, headtohead, matchups, moneyline, redzone
 from .ingest import run_all
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -136,3 +136,10 @@ def get_matchup_grid(season: int = config.DEFAULT_SEASON, week: int | None = Non
     """Every team this week with its 0-100 fantasy matchup score at QB, RB, WR and TE."""
     week = week or matchups.current_week(season)[0]
     return {"season": season, "week": week, "rows": matchups.grid(season, week)}
+
+
+@app.get("/api/moneyline")
+def get_moneyline(season: int = config.DEFAULT_SEASON, week: int | None = None):
+    """Vegas moneyline odds for every game this week, with key team stats and NFL ranks (no predictions)."""
+    week = week or matchups.current_week(season)[0]
+    return {"season": season, "week": week, "games": moneyline.week_odds(season, week)}

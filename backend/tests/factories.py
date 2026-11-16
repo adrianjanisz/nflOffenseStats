@@ -91,5 +91,6 @@ def seed():
         {**sched, "game_id": "G1", "season": SEASON, "game_type": "REG", "week": 1,
          "home_team": "AAA", "away_team": "BBB", "home_score": 7, "away_score": 0},
         {**sched, "game_id": "G2", "season": SEASON, "game_type": "REG", "week": 2,
-         "home_team": "BBB", "away_team": "AAA", "spread_line": 3.0, "total_line": 45.0},
+         "home_team": "BBB", "away_team": "AAA", "spread_line": 3.0, "total_line": 45.0,
+         "home_moneyline": -150, "away_moneyline": 130},
     ]))

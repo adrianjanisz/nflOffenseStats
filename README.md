@@ -11,7 +11,7 @@ from Vegas lines, red zone usage, fantasy production and live injury news.
 
 | Tab | What it shows |
 |---|---|
-| **Head-to-Head** | One game. Each offense against the other team's defense: red zone stats with league ranks (1–32), QB/RB/WR/TE matchup scores, Yahoo FPA, each team's top red zone players, and an **Anytime TD Outlook**: the 10 players most likely to score, plus the notable players who are out or on the injury report (model explained in `backend/app/analysis/tdscorers.py`). |
+| **Head-to-Head** | Two views. **TD Scorers**: one game. Each offense against the other team's defense: red zone stats with league ranks (1–32), QB/RB/WR/TE matchup scores, Yahoo FPA, each team's top red zone players, and an **Anytime TD Outlook**: the 10 players most likely to score, plus the notable players who are out or on the injury report (model explained in `backend/app/analysis/tdscorers.py`). **Moneyline**: every game this week with the Vegas moneylines, the win chance they imply (bookmaker's margin removed), each team's starting QB and injury status, and key stats with NFL ranks: record, last 3, points for/against, offense and defense rank (opponent-adjusted EPA per play), pass/rush yards and turnover differential. No predictions: a backtest of 2025–26 showed a stats-based win model was clearly worse than the moneyline. |
 | **Fantasy Matchups** | Every team playing this week in one grid, with a 0–100 fantasy matchup score for its QBs, RBs, WRs and TEs (hover a score for how it was built, click a row to open the game in Head-to-Head). |
 
 Head-to-Head can use the full season or each team's last 3 or 5 games.

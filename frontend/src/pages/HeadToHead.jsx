@@ -3,6 +3,8 @@ import { Segmented, Select, Status, WeekLabel, WINDOW_OPTIONS } from "../compone
 import { useApi } from "../useApi.js";
 import { logoUrl } from "../teams.js";
 import { scoreTooltip } from "../score.js";
+import { Rank, StatusBadge } from "../components/Badges.jsx";
+import Moneyline from "./Moneyline.jsx";
 
 const POS_USAGE = { QB: "RZ att+rushes", RB: "RZ carries+tgts", WR: "RZ targets", TE: "RZ targets" };
 
@@ -10,16 +12,6 @@ const num = (v, d = 2) => (v == null ? "–" : v.toFixed(d));
 const pct = (v) => (v == null ? "–" : `${Math.round(v * 100)}%`);
 const signed = (v) => (v == null ? "–" : v > 0 ? `+${v}` : `${v}`);
 
-/** Rank chip: 1 (green) = most in the league, 32 (red) = least. */
-function Rank({ rank }) {
-  if (rank == null) return null;
-  const hue = Math.round((1 - (rank - 1) / 31) * 130);
-  return (
-    <span className="rank" style={{ background: `hsl(${hue} 70% var(--heat-l) / var(--heat-a))` }}>
-      {rank}
-    </span>
-  );
-}
 
 function scoreStyle(score) {
   if (score == null) return undefined;
@@ -261,29 +253,6 @@ function TdOutlook({ outlook }) {
   );
 }
 
-const STATUS_SHORT = {
-  Questionable: "Q",
-  Doubtful: "D",
-  Out: "OUT",
-  "Reserve/IR": "IR",
-  "Reserve/PUP": "PUP",
-  Suspended: "SUS",
-  Inactive: "INA",
-  "Did not practice": "DNP",
-};
-
-const OUT_STATUSES = ["Out", "Doubtful", "Reserve/IR", "Reserve/PUP", "Suspended", "Inactive"];
-
-function StatusBadge({ status, injury, source }) {
-  if (!status) return null;
-  const cls = OUT_STATUSES.includes(status) ? "out" : "flag";
-  return (
-    <span className={`status-badge ${cls}`} title={`${status}${injury ? ` (${injury})` : ""}${source ? ` · source: ${source}` : ""}`}>
-      {STATUS_SHORT[status] || status}
-    </span>
-  );
-}
-
 function InjuryList({ injuries }) {
   return (
     <>
@@ -336,9 +305,12 @@ function InjuryList({ injuries }) {
   );
 }
 
+/** Head-to-Head: switch between the TD Scorers view (one game) and the Moneyline view (whole week). */
 export default function HeadToHead({ season, status, reloadKey, openGame }) {
   const week = status?.current_week; // fixed: the current NFL week (next week opens Tuesday)
-  const [gameId, setGameId] = useState(openGame || ""); // a game clicked on the Matchups grid
+  const [view, setView] = useState("td");
+  // Kept here so they survive switching views
+  const [gameId, setGameId] = useState(openGame || ""); // a game clicked on the Fantasy Matchups grid
   const [win, setWin] = useState("");
 
   const shownWeek = useRef(week);
@@ -349,6 +321,33 @@ export default function HeadToHead({ season, status, reloadKey, openGame }) {
     }
   }, [week]);
 
+  return (
+    <section>
+      <div className="view-switch">
+        <Segmented
+          options={[
+            { value: "td", label: "TD Scorers" },
+            { value: "moneyline", label: "Moneyline" },
+          ]}
+          value={view}
+          onChange={setView}
+        />
+      </div>
+      {view === "td" ? (
+        <TdScorers {...{ season, status, week, reloadKey, gameId, setGameId, win, setWin }} />
+      ) : (
+        <>
+          <div className="controls">
+            <WeekLabel status={status} />
+          </div>
+          <Moneyline season={season} week={week} reloadKey={reloadKey} />
+        </>
+      )}
+    </section>
+  );
+}
+
+function TdScorers({ season, status, week, reloadKey, gameId, setGameId, win, setWin }) {
   const { data, loading, error } = useApi(
     "headtohead",
     { season, week: week || undefined, game_id: gameId, last_n: win },
@@ -361,7 +360,7 @@ export default function HeadToHead({ season, status, reloadKey, openGame }) {
   }));
 
   return (
-    <section>
+    <>
       <div className="controls">
         <WeekLabel status={status} />
         <Select label="Game" options={gameOptions} value={data?.game?.game_id ?? gameId} onChange={setGameId} />
@@ -384,6 +383,6 @@ export default function HeadToHead({ season, status, reloadKey, openGame }) {
         </>
       )}
       {data && !data.game && <div className="notice">No games scheduled for this week.</div>}
-    </section>
+    </>
   );
 }

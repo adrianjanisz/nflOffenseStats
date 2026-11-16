@@ -14,7 +14,8 @@ URL = "https://api.sleeper.app/v1/players/nfl"
 POSITIONS = ["QB", "RB", "WR", "TE"]
 TEAM_MAP = {"LAR": "LA"}  # Sleeper abbreviation -> nflverse
 COLUMNS = ["season", "fetched_at", "sleeper_id", "gsis_id", "full_name", "name_key", "last_key", "team", "position",
-           "injury_status", "injury_body_part", "practice_participation", "roster_status"]
+           "injury_status", "injury_body_part", "practice_participation", "roster_status",
+           "depth_chart_position", "depth_chart_order"]
 
 
 def parse(players: dict, season: int, fetched_at: pd.Timestamp) -> pd.DataFrame:
@@ -31,6 +32,7 @@ def parse(players: dict, season: int, fetched_at: pd.Timestamp) -> pd.DataFrame:
             "team": team, "position": p.get("position"),
             "injury_status": p.get("injury_status"), "injury_body_part": p.get("injury_body_part"),
             "practice_participation": p.get("practice_participation"), "roster_status": p.get("status"),
+            "depth_chart_position": p.get("depth_chart_position"), "depth_chart_order": p.get("depth_chart_order"),
         })
     return pd.DataFrame(rows, columns=COLUMNS)
 

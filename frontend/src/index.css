@@ -203,3 +203,32 @@ button.injuries .small { font-weight: 600; opacity: 0.85; margin-left: 4px; }
   line-height: 16px; vertical-align: middle; cursor: help;
   background: var(--row-selected); color: var(--accent); border: 1px solid var(--accent);
 }
+
+/* Head-to-Head view switcher (TD Scorers | Moneyline) */
+.view-switch { margin-bottom: 14px; }
+.view-switch .control { align-items: flex-start; }  /* only as wide as its buttons */
+.view-switch .segmented button { padding: 8px 18px; font-weight: 600; }
+
+/* Moneyline view */
+.ml-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 16px; }
+.ml-card { padding: 14px 16px; min-width: 0; }
+.ml-head { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; }
+.ml-side { display: flex; align-items: center; gap: 10px; }
+.ml-side.right { flex-direction: row-reverse; text-align: right; }
+.ml-logo { width: 44px; height: 44px; object-fit: contain; }
+.ml-team { font-size: 20px; font-weight: 800; }
+.ml-odds { font-size: 15px; font-weight: 700; color: var(--accent); }
+.ml-score { font-size: 18px; font-weight: 700; }
+.ml-mid { text-align: center; display: flex; flex-direction: column; gap: 2px; }
+.ml-prob { margin: 12px 0 4px; }
+.ml-prob-bar { height: 8px; border-radius: 4px; background: #c026d3; overflow: hidden; }
+.ml-prob-away { height: 100%; background: var(--accent); }
+.ml-prob-labels { display: flex; justify-content: space-between; margin-top: 4px; }
+.ml-noline { margin: 10px 0 4px; }
+.ml-table { margin-top: 8px; }
+.ml-table { table-layout: fixed; }
+.ml-table td { width: 38%; white-space: normal; }
+.ml-table td:last-child { text-align: right; }
+.ml-table td.ml-label { width: 24%; text-align: center; color: var(--muted); font-size: 12px; cursor: default; }
+.ml-table td.ml-label[title] { cursor: help; text-decoration: underline dotted; }
+@media (max-width: 560px) { .ml-grid { grid-template-columns: 1fr; } }

@@ -114,3 +114,40 @@ test("Update injuries refreshes only Sleeper's live statuses", async () => {
     expect(fetchMock.mock.calls.some(([u, opts]) => String(u) === "/api/refresh?season=2026&sources=sleeper" && opts?.method === "POST")).toBe(true)
   );
 });
+
+test("Moneyline view shows Vegas odds and team stats for every game this week", async () => {
+  const team = (t, ml, p, rank) => ({
+    team: t, moneyline: ml, decimal_odds: ml == null ? null : ml > 0 ? 1 + ml / 100 : 1 + 100 / -ml, win_prob: p, implied_pts: 24, score: null,
+    qb: { name: `${t} QB`, status: t === "MIN" ? "Questionable" : null, injury: "Knee" },
+    stats: { record: "6-3", last3: "W W L", ppg: 27.1, ppg_rank: rank, off_epa: 0.12, off_epa_rank: rank, def_epa_rank: 5 },
+  });
+  const fetchMock = mockApi({
+    status: STATUS,
+    headtohead: h2hPayload(),
+    moneyline: {
+      season: 2026, week: 10,
+      games: [
+        { game_id: "g1", gameday: "2026-11-15", gametime: "13:00", spread_line: 3.5, total_line: 45.5,
+          away: team("BUF", 150, 0.39, 2), home: team("MIN", -175, 0.61, 14) },
+        { game_id: "g2", gameday: "2026-11-15", gametime: "16:25", spread_line: null, total_line: null,
+          away: { ...team("LA", null, null, 3), implied_pts: null }, home: { ...team("WAS", null, null, 20), implied_pts: null } },
+      ],
+    },
+  });
+  render(<App />);
+  await screen.findByText("BUF", { selector: ".gh-abbr" });
+
+  fireEvent.click(screen.getByRole("button", { name: "Moneyline" }));
+  expect(await screen.findByText("2.50")).toBeTruthy(); // decimal odds (+150)
+  expect(screen.getByText("1.57")).toBeTruthy(); // -175
+  expect(screen.getByText("2.50").getAttribute("title")).toMatch(/American \+150/);
+  expect(screen.getByText("39%")).toBeTruthy();
+  expect(screen.getByText("No Vegas line yet for this game.")).toBeTruthy();
+  expect(screen.getAllByText("Offense rank")).toHaveLength(2);
+  expect(screen.getByText("MIN QB").parentElement.querySelector(".status-badge").textContent).toBe("Q");
+  expect(screen.queryByLabelText("Game")).toBeNull(); // no single-game picker in this view
+  expect(fetchMock.mock.calls.some(([u]) => String(u).startsWith("/api/moneyline"))).toBe(true);
+
+  fireEvent.click(screen.getByRole("button", { name: "TD Scorers" }));
+  expect(await screen.findByRole("heading", { name: "Anytime TD Outlook" })).toBeTruthy();
+});

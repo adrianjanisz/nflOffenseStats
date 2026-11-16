@@ -134,3 +134,15 @@ def test_head_to_head_when_a_team_has_no_red_zone_plays(real):
         last_n = None if c.rz_games == 0 else 3
         h = get(client, "headtohead", week=int(c.week), game_id=game.game_id[0], last_n=last_n)
         assert h["game"]["game_id"] == game.game_id[0]
+
+
+def test_moneyline_view(real):
+    client, status = real
+    games = get(client, "moneyline", week=status["current_week"])["games"]
+    assert games
+    for g in games:
+        if g["home"]["win_prob"] is not None:
+            assert g["home"]["win_prob"] + g["away"]["win_prob"] == pytest.approx(1.0, abs=0.002)
+        for side in ("home", "away"):
+            ranks = [v for k, v in g[side]["stats"].items() if k.endswith("_rank")]
+            assert ranks and all(1 <= r <= 32 for r in ranks)
