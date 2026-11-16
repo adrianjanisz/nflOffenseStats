@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, refreshData } from "./api.js";
 import Matchups from "./pages/Matchups.jsx";
-import RedZone from "./pages/RedZone.jsx";
 import HeadToHead from "./pages/HeadToHead.jsx";
 
 const TABS = [
   { id: "h2h", label: "Head-to-Head", Page: HeadToHead },
   { id: "matchups", label: "Matchups", Page: Matchups },
-  { id: "redzone", label: "Red Zone", Page: RedZone },
 ];
 
 function lastUpdated(status) {
@@ -18,6 +16,11 @@ function lastUpdated(status) {
 
 export default function App() {
   const [tab, setTab] = useState("h2h");
+  const [openGame, setOpenGame] = useState(null); // game picked on the Matchups grid
+  const onOpenGame = (gameId) => {
+    setOpenGame(gameId);
+    setTab("h2h");
+  };
   const [status, setStatus] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [error, setError] = useState(null);
@@ -117,7 +120,7 @@ export default function App() {
         <div className="notice warn">No data for {season} yet. Click “Refresh data” to download it (takes about 30 seconds).</div>
       )}
 
-      <main>{season && <Page key={season} season={season} status={status} reloadKey={reloadKey} />}</main>
+      <main>{season && <Page key={season} season={season} status={status} reloadKey={reloadKey} openGame={openGame} onOpenGame={onOpenGame} />}</main>
 
       <footer className="muted small">
         Play-by-play and player stats from{" "}

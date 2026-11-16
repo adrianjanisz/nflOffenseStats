@@ -11,10 +11,9 @@ Weekly fantasy matchup analysis: **red zone usage** (red zone drives, RZAtt, RZT
 | Tab | What it shows |
 |---|---|
 | **Head-to-Head** | One game. Each offense against the other team's defense: red zone stats with league ranks (1–32), QB/RB/WR/TE matchup scores, Yahoo FPA, each team's top red zone players, and an **Anytime TD Outlook**: the 10 players most likely to score, plus the notable players who are out or on the injury report (model explained in `backend/app/analysis/tdscorers.py`). |
-| **Matchups** | Every game of a week for one position, sorted by matchup score: red zone drives and position usage for the offense, what the opponent allows, Vegas implied points, and Yahoo FPA. |
-| **Red Zone** | League tables for offenses (with next week's opponent) or for what defenses allow, plus player red zone carries, targets and team share. |
+| **Matchups** | Every team playing this week in one grid, with a 0–100 fantasy matchup score for its QBs, RBs, WRs and TEs (hover a score for how it was built, click a row to open the game in Head-to-Head). |
 
-All tabs can use the full season or each team's last 3 or 5 games.
+Head-to-Head can use the full season or each team's last 3 or 5 games.
 
 The app always shows the **current NFL week**, the only week with Vegas lines, which the TD Outlook and matchup
 score rely on. A week stays open through its Monday night game, and the next week opens on Tuesday (Eastern time).

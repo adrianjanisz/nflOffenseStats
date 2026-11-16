@@ -9,6 +9,7 @@ ROUTES = [
     "/api/schedule?week=2",
     "/api/matchups?week=2&pos=QB",
     "/api/matchups?week=2&pos=TE&last_n=3",
+    "/api/matchups/grid?week=2",
     "/api/headtohead?week=2",
     "/api/headtohead?week=2&game_id=G2&last_n=1",
     "/api/fpa/weekly?pos=WR",
@@ -68,3 +69,16 @@ def test_refresh_starts_ingest_once(client, monkeypatch):
 
     monkeypatch.setattr(run_all, "is_running", lambda: True)
     assert client.post("/api/refresh").status_code == 409
+
+
+def test_matchup_grid_has_every_position(client):
+    body = client.get("/api/matchups/grid", params={"season": SEASON, "week": 2}).json()
+    rows = {r["team"]: r for r in body["rows"]}
+    assert set(rows) == {"AAA", "BBB"}
+    assert [r["team"] for r in body["rows"]] == ["AAA", "BBB"]  # away team first within a game
+    for r in rows.values():
+        assert all(0 <= r[pos] <= 100 for pos in ("QB", "RB", "WR", "TE"))
+        assert r["RB_parts"]["implied_pts"] is not None
+    # same number as the single-position matchups endpoint
+    rb = {r["team"]: r["score"] for r in client.get("/api/matchups", params={"season": SEASON, "week": 2, "pos": "RB"}).json()["rows"]}
+    assert rows["AAA"]["RB"] == rb["AAA"]

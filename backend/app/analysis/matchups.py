@@ -206,3 +206,18 @@ def matchups(season: int, week: int, pos: str, last_n: int | None = None, recent
     if "score" in out:
         out = out.sort_values("score", ascending=False, na_position="last")
     return out.replace({np.nan: None}).to_dict("records")
+
+
+def grid(season: int, week: int, last_n: int | None = None) -> list[dict]:
+    """One row per team playing this week with its matchup score (and parts) at every position."""
+    tables = redzone_tables(season, week, last_n)
+    by_team: dict[str, dict] = {}
+    for pos in ["QB", "RB", "WR", "TE"]:
+        for r in matchups(season, week, pos, last_n, tables=tables):
+            row = by_team.setdefault(r["team"], {
+                k: r.get(k) for k in ("game_id", "gameday", "gametime", "team", "opp", "home",
+                                      "team_score", "opp_score", "implied_pts", "spread")})
+            row[pos] = r.get("score")
+            row[f"{pos}_parts"] = r.get("score_parts")
+    # Game order (kickoff), away team first within a game
+    return sorted(by_team.values(), key=lambda r: (str(r["gameday"]), str(r["gametime"]), r["game_id"], r["home"]))

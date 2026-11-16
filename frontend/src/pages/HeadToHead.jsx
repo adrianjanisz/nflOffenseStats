@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Segmented, Select, Status, WeekLabel, WINDOW_OPTIONS } from "../components/Controls.jsx";
 import { useApi } from "../useApi.js";
 import { logoUrl } from "../teams.js";
@@ -336,12 +336,18 @@ function InjuryList({ injuries }) {
   );
 }
 
-export default function HeadToHead({ season, status, reloadKey }) {
+export default function HeadToHead({ season, status, reloadKey, openGame }) {
   const week = status?.current_week; // fixed: the current NFL week (next week opens Tuesday)
-  const [gameId, setGameId] = useState("");
+  const [gameId, setGameId] = useState(openGame || ""); // a game clicked on the Matchups grid
   const [win, setWin] = useState("");
 
-  useEffect(() => setGameId(""), [week]); // a new week starts on its default game
+  const shownWeek = useRef(week);
+  useEffect(() => {
+    if (week !== shownWeek.current) {
+      shownWeek.current = week;
+      setGameId(""); // a new week starts on its default game
+    }
+  }, [week]);
 
   const { data, loading, error } = useApi(
     "headtohead",

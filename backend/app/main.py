@@ -129,3 +129,10 @@ def get_head_to_head(season: int = config.DEFAULT_SEASON, week: int | None = Non
                      last_n: int | None = Query(None, ge=1, le=18), recent_n: int = Query(4, ge=1, le=18)):
     week = week or matchups.current_week(season)[0]
     return headtohead.head_to_head(season, week, game_id, last_n, recent_n)
+
+
+@app.get("/api/matchups/grid")
+def get_matchup_grid(season: int = config.DEFAULT_SEASON, week: int | None = None):
+    """Every team this week with its 0-100 fantasy matchup score at QB, RB, WR and TE."""
+    week = week or matchups.current_week(season)[0]
+    return {"season": season, "week": week, "rows": matchups.grid(season, week)}

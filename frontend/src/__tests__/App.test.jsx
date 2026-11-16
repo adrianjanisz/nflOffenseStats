@@ -36,7 +36,7 @@ test("opens on Head-to-Head with logos on the outside of each team", async () =>
   expect(within(injuryTable).getByText(/Questionable · still ranked/)).toBeTruthy();
   expect(within(injuryTable).getByText("Hamstring")).toBeTruthy();
   expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(
-    expect.arrayContaining(["Head-to-Head", "Matchups", "Red Zone"])
+    expect.arrayContaining(["Head-to-Head", "Matchups"])
   );
 });
 
@@ -68,26 +68,34 @@ test("picking another game requests it and maps ESPN logo codes", async () => {
   expect(fetchMock.mock.calls.some(([u]) => String(u).includes("game_id=2026_10_LA_WAS"))).toBe(true);
 });
 
-test("other tabs load their own data", async () => {
+test("Matchups grid shows a score for every position and opens a game on click", async () => {
+  const grid = {
+    season: 2026, week: 10,
+    rows: [
+      { game_id: "2026_10_LA_WAS", team: "LA", opp: "WAS", home: false, implied_pts: 25.5, team_score: null,
+        QB: 71, RB: 64, WR: 88, TE: 40, WR_parts: { implied_pts: 90, team_pos_fp_pg: 95 } },
+      { game_id: "2026_10_LA_WAS", team: "WAS", opp: "LA", home: true, implied_pts: 20.0, team_score: null,
+        QB: 35, RB: 52, WR: 47, TE: 61 },
+    ],
+  };
   const fetchMock = mockApi({
     status: STATUS,
-    headtohead: h2hPayload(),
-    matchups: { season: 2026, week: 10, pos: "RB", score_components: [], rows: [] },
-    "redzone/teams": [],
-    "redzone/players": [],
-    schedule: [{ away_team: "BUF", home_team: "MIN" }],
+    "matchups/grid": grid,
+    headtohead: (url) => (url.searchParams.get("game_id") === "2026_10_LA_WAS" ? h2hPayload("LA", "WAS") : h2hPayload()),
   });
   render(<App />);
   await screen.findByText("BUF", { selector: ".gh-abbr" });
+  expect(screen.queryByRole("button", { name: "Red Zone" })).toBeNull(); // tab removed
 
   fireEvent.click(screen.getByRole("button", { name: "Matchups" }));
-  await screen.findByText("No data");
-  expect(fetchMock.mock.calls.some(([u]) => String(u).startsWith("/api/matchups"))).toBe(true);
+  const table = (await screen.findByText("88")).closest("table");
+  const headers = within(table).getAllByRole("columnheader").map((h) => h.textContent);
+  expect(headers).toEqual(expect.arrayContaining(["Team", "Opp", "Implied pts", "QB", "RB", "WR", "TE"]));
+  expect(within(table).getByText("88").getAttribute("title")).toMatch(/Vegas implied points: 90/);
 
-  fireEvent.click(screen.getByRole("button", { name: "Red Zone" }));
-  await waitFor(() =>
-    expect(fetchMock.mock.calls.some(([u]) => String(u).startsWith("/api/redzone/teams"))).toBe(true)
-  );
+  fireEvent.click(within(table).getByText("@ WAS"));
+  expect(await screen.findByText("LA", { selector: ".gh-abbr" })).toBeTruthy();
+  expect(fetchMock.mock.calls.some(([u]) => String(u).includes("game_id=2026_10_LA_WAS"))).toBe(true);
 });
 
 test("shows a clear message when the backend is down", async () => {
