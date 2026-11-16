@@ -15,10 +15,16 @@ from ..sources import nflverse, sleeper, yahoo
 
 log = logging.getLogger("ingest")
 _running = threading.Lock()
+_pending = threading.Event()  # a background refresh was started but hasn't taken the lock yet
+
+# The app refreshes itself on startup when the data is older than this (no schedule: it isn't always running).
+STALE_AFTER = timedelta(hours=12)
+CORE_SOURCES = ["schedule", "pbp", "player_week", "injuries", "rosters"]
 
 
-# Sleeper asks that its players endpoint be called at most once a day. Scheduled refreshes respect that;
-# clicking "Update injuries" can fetch again (for game-day inactives) but not more than every 10 minutes.
+# Sleeper asks that its players endpoint be called at most once a day. Automatic refreshes (on startup)
+# respect that; clicking "Update injuries" can fetch again (for game-day inactives) but not more than every
+# 10 minutes.
 SLEEPER_SCHEDULED_EVERY = timedelta(hours=20)
 SLEEPER_MANUAL_EVERY = timedelta(minutes=10)
 
@@ -100,7 +106,8 @@ JOBS = {
 def run(season: int, only: list[str] | None = None, manual: bool = False) -> list[dict]:
     """Run each job independently; one failing source never blocks the others.
 
-    manual=True when a person asked for it (the app's buttons), which lets Sleeper fetch more often.
+    manual=True when a person asked for it (the app's buttons), which lets Sleeper fetch more often;
+    the automatic startup refresh runs with manual=False.
     """
     if not _running.acquire(blocking=False):
         return [{"source": "all", "status": "skipped", "error": "ingest already running"}]
@@ -131,7 +138,33 @@ def run(season: int, only: list[str] | None = None, manual: bool = False) -> lis
 
 
 def is_running() -> bool:
-    return _running.locked()
+    return _running.locked() or _pending.is_set()
+
+
+def last_full_refresh(season: int):
+    """When every core nflverse source last refreshed successfully (the oldest of them), or None if never."""
+    times = [_last_success(name, season) for name in CORE_SOURCES]
+    return None if any(t is None for t in times) else min(times)
+
+
+def needs_refresh(season: int, now: datetime | None = None) -> bool:
+    last = last_full_refresh(season)
+    return last is None or (now or datetime.now()) - last > STALE_AFTER
+
+
+def start_background(season: int) -> threading.Thread:
+    """Run a full automatic refresh in a background thread (the app keeps serving the old data meanwhile)."""
+    _pending.set()
+
+    def work():
+        try:
+            run(season)
+        finally:
+            _pending.clear()
+
+    t = threading.Thread(target=work, name="startup-refresh", daemon=True)
+    t.start()
+    return t
 
 
 def main() -> None:

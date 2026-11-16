@@ -51,3 +51,28 @@ def test_column_that_started_empty_accepts_values_later():
     db.replace_season("types_test", 2, pd.DataFrame({"season": [2], "roof": ["open"]}))
     rows = db.cursor().execute("SELECT season, roof FROM types_test ORDER BY season").fetchall()
     assert rows == [(1, None), (2, "open")]
+
+
+def test_startup_refresh_only_when_data_is_stale():
+    from datetime import datetime, timedelta
+    now = datetime(2090, 11, 16, 12, 0)
+    log = lambda source, hours_ago: db.cursor().execute(  # noqa: E731
+        "INSERT INTO ingest_runs VALUES (?, 2090, ?, ?, 'success', 1, NULL)",
+        [source, now - timedelta(hours=hours_ago), now - timedelta(hours=hours_ago)])
+    assert run_all.needs_refresh(2090, now)                      # never refreshed
+    for source in run_all.CORE_SOURCES:
+        log(source, 2)
+    assert not run_all.needs_refresh(2090, now)                  # 2 hours old: use what's there
+    assert run_all.needs_refresh(2090, now + timedelta(hours=11))  # now 13 hours old
+    log("pbp", 20)  # an older success doesn't matter, the latest one does
+    assert not run_all.needs_refresh(2090, now)
+
+
+def test_background_refresh_reports_running_until_done(monkeypatch):
+    import threading
+    release = threading.Event()
+    monkeypatch.setattr(run_all, "run", lambda season: release.wait(5))
+    t = run_all.start_background(2090)
+    assert run_all.is_running()          # the app shows "Refreshing…" right away
+    release.set(); t.join(5)
+    assert not run_all.is_running()

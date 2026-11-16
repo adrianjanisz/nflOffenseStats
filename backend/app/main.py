@@ -1,4 +1,4 @@
-"""FastAPI app. Routes only read from DuckDB; ingest jobs fill it (scheduled or via POST /api/refresh)."""
+"""FastAPI app. Routes only read from DuckDB; ingest jobs fill it (on startup if stale, or via POST /api/refresh)."""
 import logging
 from contextlib import asynccontextmanager
 from typing import Literal
@@ -8,7 +8,7 @@ import pandas as pd
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import config, db, scheduler
+from . import config, db
 from .analysis import common, fpa, headtohead, matchups, moneyline, redzone
 from .ingest import run_all
 
@@ -21,9 +21,10 @@ YahooPos = Literal["QB", "RB", "WR", "TE", "K", "DEF"]
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     db.conn()
-    scheduler.start()
+    if config.STARTUP_REFRESH and run_all.needs_refresh(config.DEFAULT_SEASON):
+        logging.getLogger("startup").info("data is more than 12 hours old (or missing): refreshing in the background")
+        run_all.start_background(config.DEFAULT_SEASON)
     yield
-    scheduler.stop()
     db.close()
 
 

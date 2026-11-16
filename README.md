@@ -27,7 +27,7 @@ nflverse (play-by-play, player stats, schedule, ─┐
           injury reports, weekly rosters)         │
 Sleeper API (live injury status)             ─────┤
 Yahoo points-against page (season to date)  ─────┤→ ingest jobs → backend/data/nfl.duckdb → API → React
-                                                  │  (scheduled daily + Tue/Wed/Fri, or "Refresh data")
+                                                  │  (on startup if stale, or "Refresh data")
 ```
 
 - Ingest jobs (`backend/app/ingest/run_all.py`) download each source, validate it, and replace that season's rows
@@ -35,8 +35,10 @@ Yahoo points-against page (season to date)  ─────┤→ ingest jobs �
   last good data. Every run is logged in the `ingest_runs` table.
 - The API only reads from DuckDB, so it never scrapes or downloads during a request.
 - `backend/data/` is git-ignored. Run the ingest command to rebuild it at any time.
-- The scheduler runs inside the API process: every day at 7:00 ET, Tue/Wed at 13:00 ET (after Monday night), and
-  Friday at 18:00 ET (final injury report statuses). Turn it off with `NFL_SCHEDULER=0`.
+- **Refresh on startup:** when the API starts and the data is more than 12 hours old (or missing), it refreshes
+  everything in the background; the page shows "Refreshing…" and reloads when done. There is no schedule (the app
+  isn't running 24/7). Otherwise use **Refresh data** (everything) or **Update injuries** (Sleeper only, use it right
+  before kickoff). Turn the startup refresh off with `NFL_STARTUP_REFRESH=0`.
 
 ### Sources
 - [nflverse](https://github.com/nflverse/nflverse-data): free, open NFL data that updates nightly during the
@@ -45,7 +47,7 @@ Yahoo points-against page (season to date)  ─────┤→ ingest jobs �
 - [Sleeper API](https://docs.sleeper.com/): free, no key, non-commercial use. Live injury status that is updated
   through game day, including inactives announced about 90 minutes before kickoff. The TD Outlook drops a player
   if Sleeper *or* the official report/roster says he's out. Sleeper asks that its players endpoint be called at
-  most once a day: scheduled refreshes respect that, and the **Update injuries** button can fetch again (at most
+  most once a day: the automatic startup refresh respects that, and the **Update injuries** button can fetch again (at most
   every 10 minutes) right before kickoff. Players are matched by NFL ID, then name, then last name + position.
 - Yahoo `f1/pointsagainst`: season-to-date only, and it has no official API. It is shown as a cross-check
   (greyed out) and isn't used in any calculation. Fetched a few times a day at most.

@@ -2,10 +2,12 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, expect, test, vi } from "vitest";
 import App from "../App.jsx";
 import { h2hPayload, mockApi, STATUS } from "./helpers.js";
+import { clearApiCache } from "../useApi.js";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  clearApiCache(); // each test starts with no cached responses
 });
 
 test("opens on Head-to-Head with logos on the outside of each team", async () => {
@@ -150,4 +152,23 @@ test("Moneyline view shows Vegas odds and team stats for every game this week", 
 
   fireEvent.click(screen.getByRole("button", { name: "TD Scorers" }));
   expect(await screen.findByRole("heading", { name: "Anytime TD Outlook" })).toBeTruthy();
+});
+
+
+test("switching views reuses loaded data instead of fetching again", async () => {
+  const fetchMock = mockApi({ status: STATUS, headtohead: h2hPayload(), moneyline: { season: 2026, week: 10, games: [] } });
+  render(<App />);
+  await screen.findByText("BUF", { selector: ".gh-abbr" });
+  const calls = (path) => fetchMock.mock.calls.filter(([u]) => String(u).startsWith(`/api/${path}`)).length;
+
+  fireEvent.click(screen.getByRole("button", { name: "Moneyline" }));
+  await waitFor(() => expect(calls("moneyline")).toBe(1));
+  const h2hBefore = calls("headtohead");
+
+  fireEvent.click(screen.getByRole("button", { name: "TD Scorers" }));
+  expect(screen.getByText("BUF", { selector: ".gh-abbr" })).toBeTruthy(); // shown right away, no "Loading…"
+  fireEvent.click(screen.getByRole("button", { name: "Moneyline" }));
+  fireEvent.click(screen.getByRole("button", { name: "TD Scorers" }));
+  expect(calls("headtohead")).toBe(h2hBefore);
+  expect(calls("moneyline")).toBe(1);
 });

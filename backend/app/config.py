@@ -9,7 +9,8 @@ RAW_DIR = DATA_DIR / "raw"
 DB_PATH = DATA_DIR / "nfl.duckdb"
 
 TIMEZONE = "America/New_York"
-SCHEDULER_ENABLED = os.environ.get("NFL_SCHEDULER", "1") == "1"
+# Refresh automatically when the API starts and the data is more than 12 hours old (NFL_STARTUP_REFRESH=0 turns it off).
+STARTUP_REFRESH = os.environ.get("NFL_STARTUP_REFRESH", "1") == "1"
 
 NFLVERSE_BASE = "https://github.com/nflverse/nflverse-data/releases/download"
 YAHOO_URL = "https://football.fantasysports.yahoo.com/f1/pointsagainst"

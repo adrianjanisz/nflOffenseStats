@@ -1,10 +1,10 @@
 import os
 import tempfile
 
-# Isolate tests from the real database and never start the scheduler.
+# Isolate tests from the real database and never refresh (download) on startup.
 # (Must run before any `app` import, since config reads these at import time.)
 os.environ["NFL_DATA_DIR"] = tempfile.mkdtemp(prefix="nfl_test_")
-os.environ["NFL_SCHEDULER"] = "0"
+os.environ["NFL_STARTUP_REFRESH"] = "0"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
