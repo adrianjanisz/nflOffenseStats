@@ -94,3 +94,14 @@ test("shows a clear message when the backend is down", async () => {
   render(<App />);
   expect(await screen.findByText(/Backend unavailable/)).toBeTruthy();
 });
+
+test("Update injuries refreshes only Sleeper's live statuses", async () => {
+  const fetchMock = mockApi({ status: STATUS, headtohead: h2hPayload(), refresh: { started: true, sources: ["sleeper"] } });
+  render(<App />);
+  await screen.findByText("BUF", { selector: ".gh-abbr" });
+
+  fireEvent.click(screen.getByRole("button", { name: /Update injuries/ }));
+  await waitFor(() =>
+    expect(fetchMock.mock.calls.some(([u, opts]) => String(u) === "/api/refresh?season=2026&sources=sleeper" && opts?.method === "POST")).toBe(true)
+  );
+});

@@ -30,7 +30,8 @@ import numpy as np
 import pandas as pd
 
 from .. import db
-from . import redzone
+from . import matchups, redzone
+from ..teams import last_name_key, name_key
 from .common import positions, team_games
 
 POSITIONS = ["QB", "RB", "WR", "TE"]
@@ -38,7 +39,10 @@ FACTOR_SHRINK = 0.5        # how much of the opponent's position tendency to tru
 PLAYER_SHRINK = 0.3        # pull each player's projection this far toward the position average
 TD_PCT_PRIOR_DRIVES = 20   # RZ TD% is treated as if it had this many extra league-average drives
 
-UNAVAILABLE = {"Out", "Doubtful", "Reserve/IR", "Inactive"}
+UNAVAILABLE = {"Out", "Doubtful", "Reserve/IR", "Reserve/PUP", "Suspended", "Inactive"}
+# Sleeper's live injury status (updated through game day, incl. inactives) -> our labels
+SLEEPER_STATUS = {"Out": "Out", "IR": "Reserve/IR", "PUP": "Reserve/PUP", "Sus": "Suspended",
+                  "Doubtful": "Doubtful", "Questionable": "Questionable", "COV": "Out"}
 ROSTER_STATUS = {"RES": "Reserve/IR", "INA": "Inactive"}
 PRACTICE = {
     "Did Not Participate In Practice": "Did not practice",
@@ -131,7 +135,7 @@ def _availability(season: int, week: int, team: str) -> tuple[set | None, dict]:
             for pid, st in zip(r["gsis_id"], r["status"]):
                 # "Inactive" on an older roster only meant that game; reserve/IR carries over.
                 if st == "RES" or (st == "INA" and this_week):
-                    info[pid] = {"status": ROSTER_STATUS[st], "injury": None, "practice": None}
+                    info[pid] = {"status": ROSTER_STATUS[st], "injury": None, "practice": None, "source": "Roster"}
     if db.table_exists("injuries"):
         inj = db.query_df(
             "SELECT gsis_id, report_status, report_primary_injury, practice_primary_injury, practice_status "
@@ -145,8 +149,41 @@ def _availability(season: int, week: int, team: str) -> tuple[set | None, dict]:
             if r.gsis_id in info:  # roster status (reserve/inactive) wins; add injury details
                 info[r.gsis_id].update(injury=injury, practice=practice)
             elif status:
-                info[r.gsis_id] = {"status": status, "injury": injury, "practice": practice}
+                info[r.gsis_id] = {"status": status, "injury": injury, "practice": practice, "source": "Injury report"}
     return roster_ids, info
+
+
+def _apply_sleeper(season: int, team: str, players: pd.DataFrame, info: dict) -> str | None:
+    """Layer Sleeper's live status on top (game-day decisions the official report doesn't have yet).
+
+    A player is out if *either* source says so. Matches on NFL player ID when Sleeper has it, otherwise on
+    full name within the team, otherwise on last name + position (nicknames) if that's unique in the team.
+    Returns when Sleeper's data was fetched (None if there's none).
+    """
+    if not db.table_exists("sleeper_status"):
+        return None
+    sl = db.query_df("SELECT * FROM sleeper_status WHERE season = ? AND team = ?", [season, team])
+    if sl.empty:
+        return None
+    by_id = {g: r for g, r in zip(sl["gsis_id"], sl.to_dict("records")) if isinstance(g, str)}
+    def unique(keys):  # map key -> row, skipping keys shared by two players (ambiguous)
+        counts = pd.Series(keys).value_counts()
+        return {k: r for k, r in zip(keys, sl.to_dict("records")) if k and counts[k] == 1}
+    by_name = unique(list(sl["name_key"]))
+    by_last = unique(list(zip(sl["position"], sl["last_key"])))  # nicknames: "Bam" vs "Zonovan" Knight
+    for pid, name, pos in zip(players.index, players["player_name"], players["position"]):
+        row = by_id.get(pid) or by_name.get(name_key(name)) or by_last.get((pos, last_name_key(name)))
+        status = SLEEPER_STATUS.get(row["injury_status"]) if row else None
+        if not status:
+            continue
+        current = info.get(pid)
+        if status in UNAVAILABLE and (current is None or current["status"] not in UNAVAILABLE):
+            info[pid] = {"status": status, "source": "Sleeper (live)",
+                         "injury": row["injury_body_part"] or (current or {}).get("injury"),
+                         "practice": (current or {}).get("practice")}
+        elif current is None:  # Questionable per Sleeper, not on the official report
+            info[pid] = {"status": status, "source": "Sleeper (live)", "injury": row["injury_body_part"], "practice": None}
+    return str(sl["fetched_at"].max())[:16]
 
 
 def game_td_outlook(season: int, week: int, sides: list[dict], last_n: int | None,
@@ -172,6 +209,8 @@ def game_td_outlook(season: int, week: int, sides: list[dict], last_n: int | Non
     long_off = _long_tds_per_game(tds, games, "posteam")
     long_def = _long_tds_per_game(tds, games, "defteam")
 
+    live = week == matchups.current_week(season)[0]
+    injuries_updated = None
     teams_out, players_out, injuries_out = [], [], []
     for s in sides:
         team, opp = s["team"], s["opp"]
@@ -214,6 +253,8 @@ def game_td_outlook(season: int, week: int, sides: list[dict], last_n: int | Non
         rzp = redzone.player_redzone(season, team, through, last_n).set_index("player_id")[["rz_att", "rz_tar"]]
         per = per.join(rzp, how="left")
         per[["rz_att", "rz_tar"]] = per[["rz_att", "rz_tar"]].astype(float).fillna(0.0)  # none if no RZ plays
+        if live:  # Sleeper only describes "now", so only use it for the current week
+            injuries_updated = _apply_sleeper(season, team, per, status_info) or injuries_updated
         per["status"] = [status_info.get(pid, {}).get("status") for pid in per.index]
         per["available"] = ~per["status"].isin(UNAVAILABLE)
 
@@ -241,6 +282,7 @@ def game_td_outlook(season: int, week: int, sides: list[dict], last_n: int | Non
             info = status_info.get(pid, {})
             base = {"player_id": pid, "player_name": r["player_name"], "team": team, "opp": opp,
                     "position": r["position"], "status": info.get("status"), "injury": info.get("injury"),
+                    "status_source": info.get("source"),
                     "tds": int(r["tds"])}
             if r["available"]:
                 players_out.append({
@@ -265,5 +307,6 @@ def game_td_outlook(season: int, week: int, sides: list[dict], last_n: int | Non
         "teams": teams_out,
         "players": [p for p in players_out if p["td_prob"] > 0][:top_n],
         "injuries": injuries_out,
+        "injuries_updated": injuries_updated,  # when Sleeper's live statuses were fetched (current week only)
         "league": {k: (round(v, 4) if isinstance(v, float) else v) for k, v in rates.items()},
     }

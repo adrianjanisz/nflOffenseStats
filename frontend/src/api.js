@@ -8,8 +8,10 @@ export async function api(path, params = {}) {
   return res.json();
 }
 
-export async function refreshData(season) {
-  const res = await fetch(`/api/refresh?season=${season}`, { method: "POST" });
+/** Start a refresh. `sources` limits it, e.g. "sleeper" to only update injury statuses (a few seconds). */
+export async function refreshData(season, sources) {
+  const qs = new URLSearchParams({ season, ...(sources ? { sources } : {}) });
+  const res = await fetch(`/api/refresh?${qs}`, { method: "POST" });
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
   return res.json();
 }

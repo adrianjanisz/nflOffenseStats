@@ -171,3 +171,14 @@ def test_current_week_rolls_over_on_tuesday():
     assert cw("2095-09-13") == (2, date(2095, 9, 20))   # Tuesday: week 2 opens
     assert cw("2095-09-20") == (3, None)                # last week: nothing opens after it
     assert cw("2096-01-01") == (3, None)                # after the season: stays on the last week
+
+
+def test_player_spelled_differently_on_runs_and_catches_is_one_player():
+    rows = [{"season": 2094, "season_type": "REG", "week": 1, "game_id": "R1", "posteam": "AAA", "defteam": "BBB",
+             "fixed_drive": 1, "yardline_100": 10, "play_type": pt, **kw}
+            for pt, kw in (("run", {"rush_attempt": 1, "rusher_player_id": "BR", "rusher_player_name": "Bi.Robinson"}),
+                           ("pass", {"pass_attempt": 1, "receiver_player_id": "BR", "receiver_player_name": "B.Robinson"}))]
+    db.replace_season("pbp", 2094, pd.DataFrame(rows))
+    p = redzone.player_redzone(2094, "AAA")
+    assert len(p) == 1
+    assert p.iloc[0][["player_id", "player_name", "rz_att", "rz_tar", "rz_opps"]].tolist() == ["BR", "Bi.Robinson", 1, 1, 2]

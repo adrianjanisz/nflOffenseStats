@@ -111,19 +111,26 @@ def player_redzone(season: int, team: str | None = None, through_week: int | Non
     pos = positions(season)
     rz = _rz_opportunities(plays, pos)
 
-    rush = rz[rz["is_rush"]].groupby(["team", "rusher_player_id", "rusher_player_name"]).agg(
+    # Group by player ID only: play-by-play spells names differently on runs and catches
+    # (e.g. "Bi.Robinson" vs "B.Robinson"), which used to split one player into two rows.
+    rush = rz[rz["is_rush"]].groupby(["team", "rusher_player_id"]).agg(
+        rush_name=("rusher_player_name", "first"),
         rz_att=("is_rush", "size"),
         rz_rush_td=("rush_touchdown", lambda s: int(s.fillna(0).sum())))
-    rush.index.names = ["team", "player_id", "player_name"]
-    tar = rz[rz["is_target"]].groupby(["team", "receiver_player_id", "receiver_player_name"]).agg(
+    rush.index.names = ["team", "player_id"]
+    tar = rz[rz["is_target"]].groupby(["team", "receiver_player_id"]).agg(
+        rec_name=("receiver_player_name", "first"),
         rz_tar=("is_target", "size"),
         rz_rec=("complete_pass", lambda s: int(s.fillna(0).sum())),
         rz_rec_td=("pass_touchdown", lambda s: int(s.fillna(0).sum())))
-    tar.index.names = ["team", "player_id", "player_name"]
+    tar.index.names = ["team", "player_id"]
 
-    out = rush.join(tar, how="outer").fillna(0).astype(int).reset_index()
+    out = rush.join(tar, how="outer").reset_index()
     if out.empty:  # e.g. a team with no red zone plays in the window
         return pd.DataFrame(columns=PLAYER_COLUMNS)
+    out["player_name"] = out["rush_name"].fillna(out["rec_name"])
+    counts = ["rz_att", "rz_rush_td", "rz_tar", "rz_rec", "rz_rec_td"]
+    out[counts] = out[counts].fillna(0).astype(int)
     out["position"] = out["player_id"].map(pos).astype(object).fillna("OTHER")
     out["rz_opps"] = out["rz_att"] + out["rz_tar"]
     team_opps = out.groupby("team")["rz_opps"].sum()

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, refreshData } from "./api.js";
-import { Select } from "./components/Controls.jsx";
 import Matchups from "./pages/Matchups.jsx";
 import RedZone from "./pages/RedZone.jsx";
 import HeadToHead from "./pages/HeadToHead.jsx";
@@ -19,22 +18,23 @@ function lastUpdated(status) {
 
 export default function App() {
   const [tab, setTab] = useState("h2h");
-  const [season, setSeason] = useState(null);
   const [status, setStatus] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [error, setError] = useState(null);
 
+  // Always the current season (the backend's default); there's no season picker.
+  const season = status?.default_season ?? null;
+
   const loadStatus = useCallback(
     () =>
-      api("status", season ? { season } : {})
+      api("status")
         .then((s) => {
           setStatus(s);
           setError(null);
-          if (!season) setSeason(s.default_season);
           return s;
         })
         .catch((e) => setError(e)),
-    [season]
+    []
   );
 
   useEffect(() => {
@@ -51,9 +51,9 @@ export default function App() {
     return () => clearInterval(id);
   }, [status?.ingest_running, loadStatus]);
 
-  const onRefresh = async () => {
+  const onRefresh = async (sources) => {
     try {
-      await refreshData(season);
+      await refreshData(season, sources);
       setStatus((s) => ({ ...s, ingest_running: true }));
     } catch (e) {
       setError(e);
@@ -61,8 +61,9 @@ export default function App() {
   };
 
   const failed = (status?.sources || []).filter((s) => s.last_status === "error");
+  const sleeper = (status?.sources || []).find((s) => s.source === "sleeper");
+  const injuriesAt = sleeper?.last_success && sleeper.last_success !== "NaT" ? sleeper.last_success.slice(5, 16) : "never";
   const { Page } = TABS.find((t) => t.id === tab);
-  const seasons = status ? [0, 1, 2].map((d) => String(status.default_season - d)) : [];
 
   return (
     <div className="app">
@@ -79,14 +80,27 @@ export default function App() {
           ))}
         </nav>
         <div className="data-status">
-          {status && (
-            <Select label="Season" options={seasons} value={String(season)} onChange={(v) => setSeason(Number(v))} />
+          {season && (
+            <span className="season-label">
+              <span className="control-label">Season</span> <b>{season}</b>
+            </span>
           )}
           <span className="muted small">
             Data as of {lastUpdated(status)}
             {status?.latest_week ? ` · through week ${status.latest_week}` : ""}
           </span>
-          <button className="primary" onClick={onRefresh} disabled={!season || status?.ingest_running}>
+          <button
+            className="injuries"
+            onClick={() => onRefresh("sleeper")}
+            disabled={!season || status?.ingest_running}
+            title={
+              `Live injury status from Sleeper, incl. game-day inactives. Last updated ${injuriesAt}.` +
+              (sleeper?.last_status === "skipped" ? `\nLast click skipped: ${sleeper.last_error}` : "")
+            }
+          >
+            Update injuries <span className="small">{injuriesAt}</span>
+          </button>
+          <button className="primary" onClick={() => onRefresh()} disabled={!season || status?.ingest_running}>
             {status?.ingest_running ? "Refreshing…" : "Refresh data"}
           </button>
         </div>
@@ -109,6 +123,10 @@ export default function App() {
         Play-by-play and player stats from{" "}
         <a href="https://github.com/nflverse/nflverse-data" target="_blank" rel="noreferrer">
           nflverse
+        </a>
+        . Live injury status from{" "}
+        <a href="https://sleeper.com" target="_blank" rel="noreferrer">
+          Sleeper
         </a>
         . Season points-against from Yahoo Fantasy.
       </footer>

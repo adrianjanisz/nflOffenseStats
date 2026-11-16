@@ -200,6 +200,10 @@ function TdOutlook({ outlook }) {
         the Vegas implied points, then get split by each player's red zone carries and targets (adjusted for what this
         defense allows to their position) and share of yards, and are pulled partway toward the position average.
         Players who are out, doubtful, on reserve/IR or inactive are left out and their work goes to teammates.
+        {" "}
+        {outlook.injuries_updated
+          ? `Live injury statuses from Sleeper, updated ${outlook.injuries_updated.slice(5)} (use “Update injuries” before kickoff for game-day inactives).`
+          : "No live injury statuses yet: click “Update injuries”."}
       </p>
       <div className="table-scroll">
         <table className="mini-table">
@@ -224,7 +228,7 @@ function TdOutlook({ outlook }) {
                 <td className="left">
                   <img src={logoUrl(p.team)} alt="" className="td-logo" />
                   <b>{p.player_name}</b> <span className="muted small">{p.position}</span>
-                  <StatusBadge status={p.status} injury={p.injury} />
+                  <StatusBadge status={p.status} injury={p.injury} source={p.status_source} />
                 </td>
                 <td className="left">
                   <div className="td-bar" title={`${(p.td_prob * 100).toFixed(1)}%`}>
@@ -254,15 +258,19 @@ const STATUS_SHORT = {
   Doubtful: "D",
   Out: "OUT",
   "Reserve/IR": "IR",
+  "Reserve/PUP": "PUP",
+  Suspended: "SUS",
   Inactive: "INA",
   "Did not practice": "DNP",
 };
 
-function StatusBadge({ status, injury }) {
+const OUT_STATUSES = ["Out", "Doubtful", "Reserve/IR", "Reserve/PUP", "Suspended", "Inactive"];
+
+function StatusBadge({ status, injury, source }) {
   if (!status) return null;
-  const cls = ["Out", "Doubtful", "Reserve/IR", "Inactive"].includes(status) ? "out" : "flag";
+  const cls = OUT_STATUSES.includes(status) ? "out" : "flag";
   return (
-    <span className={`status-badge ${cls}`} title={`${status}${injury ? ` (${injury})` : ""}`}>
+    <span className={`status-badge ${cls}`} title={`${status}${injury ? ` (${injury})` : ""}${source ? ` · source: ${source}` : ""}`}>
       {STATUS_SHORT[status] || status}
     </span>
   );
@@ -279,6 +287,7 @@ function InjuryList({ injuries }) {
               <tr>
                 <th className="left">Player</th>
                 <th className="left">Status</th>
+                <th className="left" title="Where the status comes from: Sleeper (live, incl. game-day), the official injury report, or the weekly roster">Source</th>
                 <th className="left">Injury</th>
                 <th className="left" title="Latest practice participation this week">Practice</th>
                 <th title="Share of the team's red zone scoring chances when healthy">Usual RZ share</th>
@@ -295,9 +304,10 @@ function InjuryList({ injuries }) {
                     <b>{p.player_name}</b> <span className="muted small">{p.position}</span>
                   </td>
                   <td className="left">
-                    <StatusBadge status={p.status} injury={p.injury} />{" "}
+                    <StatusBadge status={p.status} injury={p.injury} source={p.status_source} />{" "}
                     <span className="small">{p.excluded ? `${p.status} · not in ranking` : `${p.status} · still ranked`}</span>
                   </td>
+                  <td className="left small">{p.status_source || "–"}</td>
                   <td className="left">{p.injury || "–"}</td>
                   <td className="left">{p.practice || "–"}</td>
                   <td>{pct(p.usual_rz_share)}</td>

@@ -180,3 +180,20 @@ footer { margin-top: 24px; }
   display: flex; align-items: baseline; gap: 10px; height: 33px; padding: 6px 10px;
   background: var(--surface); border: 1px solid var(--border); border-radius: 6px; cursor: help;
 }
+
+button.secondary {
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px;
+  padding: 7px 12px; font: inherit; font-weight: 600; cursor: pointer;
+}
+button.secondary:hover { border-color: var(--accent); }
+button.secondary:disabled { opacity: 0.6; cursor: default; }
+
+/* "Update injuries": pinkish purple so it stands out without looking like the blue "Refresh data" */
+button.injuries {
+  background: #c026d3; color: #ffffff; border: none; border-radius: 6px;
+  padding: 7px 12px; font: inherit; font-weight: 700; cursor: pointer;
+}
+button.injuries:hover { background: #d946ef; }
+button.injuries:disabled { opacity: 0.6; cursor: default; }
+button.injuries .small { font-weight: 600; opacity: 0.85; margin-left: 4px; }
+.season-label { display: inline-flex; align-items: baseline; gap: 6px; }

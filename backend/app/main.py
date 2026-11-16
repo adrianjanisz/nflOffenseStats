@@ -69,11 +69,16 @@ def status(season: int = config.DEFAULT_SEASON):
 
 
 @app.post("/api/refresh")
-def refresh(background: BackgroundTasks, season: int = config.DEFAULT_SEASON):
+def refresh(background: BackgroundTasks, season: int = config.DEFAULT_SEASON, sources: str | None = None):
+    """Run ingest jobs in the background. `sources` limits it, e.g. sources=sleeper for a quick injury update."""
     if run_all.is_running():
         raise HTTPException(409, "Ingest already running")
-    background.add_task(run_all.run, season)
-    return {"started": True, "season": season}
+    only = [s.strip() for s in sources.split(",")] if sources else None
+    unknown = [s for s in only or [] if s not in run_all.JOBS]
+    if unknown:
+        raise HTTPException(422, f"Unknown sources: {unknown}")
+    background.add_task(run_all.run, season, only, True)
+    return {"started": True, "season": season, "sources": only or list(run_all.JOBS)}
 
 
 @app.get("/api/schedule")

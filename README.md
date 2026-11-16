@@ -25,6 +25,7 @@ The API still accepts any `week` for testing and backtests.
 ```
 nflverse (play-by-play, player stats, schedule, ─┐
           injury reports, weekly rosters)         │
+Sleeper API (live injury status)             ─────┤
 Yahoo points-against page (season to date)  ─────┤→ ingest jobs → backend/data/nfl.duckdb → API → React
                                                   │  (scheduled daily + Tue/Wed/Fri, or "Refresh data")
 ```
@@ -41,6 +42,11 @@ Yahoo points-against page (season to date)  ─────┤→ ingest jobs �
 - [nflverse](https://github.com/nflverse/nflverse-data): free, open NFL data that updates nightly during the
   season. It is the primary source for red zone stats, weekly fantasy points allowed (FPA), the official
   injury reports and weekly roster status (active, reserve/IR, inactive).
+- [Sleeper API](https://docs.sleeper.com/): free, no key, non-commercial use. Live injury status that is updated
+  through game day, including inactives announced about 90 minutes before kickoff. The TD Outlook drops a player
+  if Sleeper *or* the official report/roster says he's out. Sleeper asks that its players endpoint be called at
+  most once a day: scheduled refreshes respect that, and the **Update injuries** button can fetch again (at most
+  every 10 minutes) right before kickoff. Players are matched by NFL ID, then name, then last name + position.
 - Yahoo `f1/pointsagainst`: season-to-date only, and it has no official API. It is shown as a cross-check
   (greyed out) and isn't used in any calculation. Fetched a few times a day at most.
 

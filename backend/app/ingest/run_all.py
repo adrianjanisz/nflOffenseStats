@@ -6,15 +6,32 @@ import argparse
 import json
 import logging
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pandas as pd
 
 from .. import config, db
-from ..sources import nflverse, yahoo
+from ..sources import nflverse, sleeper, yahoo
 
 log = logging.getLogger("ingest")
 _running = threading.Lock()
+
+
+# Sleeper asks that its players endpoint be called at most once a day. Scheduled refreshes respect that;
+# clicking "Update injuries" can fetch again (for game-day inactives) but not more than every 10 minutes.
+SLEEPER_SCHEDULED_EVERY = timedelta(hours=20)
+SLEEPER_MANUAL_EVERY = timedelta(minutes=10)
+
+
+class Skipped(Exception):
+    """A job chose not to run (e.g. too soon since its last fetch)."""
+
+
+def _last_success(source: str, season: int):
+    v = db.cursor().execute(
+        "SELECT max(finished_at) FROM ingest_runs WHERE source = ? AND season = ? AND status = 'success'",
+        [source, season]).fetchone()[0]
+    return v
 
 
 def _check_teams(df: pd.DataFrame, col: str, name: str) -> None:
@@ -60,18 +77,31 @@ def job_yahoo(season: int) -> int:
     return db.replace_season("yahoo_fpa", season, df)
 
 
+def job_sleeper(season: int, manual: bool = False) -> int:
+    last = _last_success("sleeper", season)
+    wait = SLEEPER_MANUAL_EVERY if manual else SLEEPER_SCHEDULED_EVERY
+    if last is not None and datetime.now() - last < wait:
+        raise Skipped(f"last fetched {last:%H:%M}; Sleeper asks for infrequent calls (next allowed after "
+                      f"{(last + wait):%a %H:%M})")
+    return db.replace_season("sleeper_status", season, sleeper.fetch_statuses(season))
+
+
 JOBS = {
     "schedule": job_schedule,
     "pbp": job_pbp,
     "player_week": job_player_week,
     "injuries": job_injuries,
     "rosters": job_rosters,
+    "sleeper": job_sleeper,
     "yahoo": job_yahoo,
 }
 
 
-def run(season: int, only: list[str] | None = None) -> list[dict]:
-    """Run each job independently; one failing source never blocks the others."""
+def run(season: int, only: list[str] | None = None, manual: bool = False) -> list[dict]:
+    """Run each job independently; one failing source never blocks the others.
+
+    manual=True when a person asked for it (the app's buttons), which lets Sleeper fetch more often.
+    """
     if not _running.acquire(blocking=False):
         return [{"source": "all", "status": "skipped", "error": "ingest already running"}]
     results = []
@@ -82,7 +112,9 @@ def run(season: int, only: list[str] | None = None) -> list[dict]:
             started = datetime.now()
             status, rows, error = "success", 0, None
             try:
-                rows = fn(season)
+                rows = fn(season, manual) if name == "sleeper" else fn(season)
+            except Skipped as e:
+                status, error = "skipped", str(e)
             except Exception as e:  # noqa: BLE001 - record any failure and continue
                 status, error = "error", f"{type(e).__name__}: {e}"
                 log.exception("ingest %s failed", name)

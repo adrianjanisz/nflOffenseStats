@@ -61,9 +61,10 @@ def test_invalid_params_are_rejected(client, route):
 
 def test_refresh_starts_ingest_once(client, monkeypatch):
     calls = []
-    monkeypatch.setattr(run_all, "run", lambda season: calls.append(season))
-    assert client.post("/api/refresh", params={"season": SEASON}).json() == {"started": True, "season": SEASON}
-    assert calls == [SEASON]
+    monkeypatch.setattr(run_all, "run", lambda season, only, manual: calls.append((season, only, manual)))
+    body = client.post("/api/refresh", params={"season": SEASON}).json()
+    assert body["started"] and body["sources"] == list(run_all.JOBS)
+    assert calls == [(SEASON, None, True)]  # all sources, started by a person
 
     monkeypatch.setattr(run_all, "is_running", lambda: True)
     assert client.post("/api/refresh").status_code == 409

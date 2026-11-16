@@ -40,3 +40,22 @@ NAME_TO_ABBR = {name.lower(): abbr for abbr, name in TEAMS.items()}
 
 def abbr_from_name(name: str) -> str | None:
     return NAME_TO_ABBR.get(name.strip().lower())
+
+
+SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "v"}
+
+
+def name_key(name: str | None) -> str:
+    """Name for matching players across sources: lowercase letters only, no Jr./III suffix.
+    "Kenneth Walker III" -> "kennethwalker", "Amon-Ra St. Brown" -> "amonrastbrown"."""
+    if not name:
+        return ""
+    words = [w for w in "".join(c if c.isalpha() or c.isspace() else "" for c in name.lower().replace("-", " ")).split()
+             if w not in SUFFIXES]
+    return "".join(words)
+
+
+def last_name_key(name: str | None) -> str:
+    """Last name only (suffix dropped), for nicknames: "Bam Knight" and "Zonovan Knight" -> "knight"."""
+    words = [w for w in (name or "").replace("-", " ").split() if name_key(w)]
+    return name_key(words[-1]) if words else ""
