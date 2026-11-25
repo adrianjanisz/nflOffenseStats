@@ -11,7 +11,7 @@ import pandas as pd
 from .. import db
 from . import matchups, tdscorers
 
-STAT_KEYS = ["record", "last3", "ppg", "pa_pg", "off_epa", "def_epa", "pass_ypg", "rush_ypg", "to_diff"]
+STAT_KEYS = ["record", "last3", "sos_record", "ppg", "pa_pg", "off_epa", "def_epa", "pass_ypg", "rush_ypg", "to_diff"]
 
 
 def american_to_prob(ml) -> float | None:
@@ -50,6 +50,31 @@ def _opponent_adjusted_epa(pbp: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame({"off_epa": off, "def_epa": dfn})
 
 
+def _record(w, l, t) -> str:
+    return f"{w}-{l}" + (f"-{t}" if t else "")
+
+
+def _recent_schedule(side: pd.DataFrame, n: int = 3) -> pd.DataFrame:
+    """How hard each team's last n games were: those opponents' combined record this season.
+
+    Each opponent's games against the team itself are left out, so a team's own wins don't make its opponents
+    look worse. Rank 1 = hardest recent schedule.
+    """
+    rows = {}
+    for team, g in side.groupby("team"):
+        w = l = t = 0
+        games = []
+        for r in g.tail(n).itertuples():
+            res = side.loc[(side["team"] == r.opp) & (side["opp"] != team), "res"]
+            ow, ol, ot = int((res == "W").sum()), int((res == "L").sum()), int((res == "T").sum())
+            w, l, t = w + ow, l + ol, t + ot
+            games.append({"opp": r.opp, "home": bool(r.home), "record": _record(ow, ol, ot)})
+        played = w + l + t
+        rows[team] = {"sos_record": _record(w, l, t) if played else None,
+                      "sos_pct": (w + 0.5 * t) / played if played else np.nan, "sos_games": games}
+    return pd.DataFrame.from_dict(rows, orient="index")
+
+
 def team_stats(season: int, through: int) -> pd.DataFrame:
     """One row per team: record, scoring, efficiency, yardage and turnovers, each with an NFL rank."""
     if through < 1:
@@ -64,11 +89,12 @@ def team_stats(season: int, through: int) -> pd.DataFrame:
         sched.assign(team=sched.away_team, pf=sched.away_score, pa=sched.home_score),
     ]).sort_values("week")
     side["res"] = np.select([side.pf > side.pa, side.pf < side.pa], ["W", "L"], "T")
+    side["home"] = side["team"] == side["home_team"]
+    side["opp"] = np.where(side["home"], side["away_team"], side["home_team"])
     by = side.groupby("team")
 
     def record(r):
-        w, l, t = (r == "W").sum(), (r == "L").sum(), (r == "T").sum()
-        return f"{w}-{l}" + (f"-{t}" if t else "")
+        return _record((r == "W").sum(), (r == "L").sum(), (r == "T").sum())
 
     out = pd.DataFrame({
         "record": by["res"].agg(record),
@@ -76,7 +102,7 @@ def team_stats(season: int, through: int) -> pd.DataFrame:
         "win_pct": by["res"].agg(lambda r: ((r == "W").sum() + 0.5 * (r == "T").sum()) / len(r)),
         "ppg": by["pf"].mean().round(1),
         "pa_pg": by["pa"].mean().round(1),
-    })
+    }).join(_recent_schedule(side))
 
     pbp = db.query_df("SELECT game_id, posteam, defteam, play_type, epa FROM pbp "
                       "WHERE season = ? AND season_type = 'REG' AND week <= ?", [season, through])
@@ -100,7 +126,7 @@ def team_stats(season: int, through: int) -> pd.DataFrame:
             "to_diff": (g["take"].sum() - g["give"].sum()).astype(int),
         }))
 
-    ranks = {"win_pct": True, "ppg": True, "pa_pg": False, "off_epa": True, "def_epa": False,
+    ranks = {"win_pct": True, "sos_pct": True, "ppg": True, "pa_pg": False, "off_epa": True, "def_epa": False,
              "pass_ypg": True, "rush_ypg": True, "to_diff": True}
     for col, higher in ranks.items():
         if col in out:

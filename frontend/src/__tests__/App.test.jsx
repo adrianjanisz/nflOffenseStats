@@ -121,7 +121,9 @@ test("Moneyline view shows Vegas odds and team stats for every game this week", 
   const team = (t, ml, p, rank) => ({
     team: t, moneyline: ml, decimal_odds: ml == null ? null : ml > 0 ? 1 + ml / 100 : 1 + 100 / -ml, win_prob: p, implied_pts: 24, score: null,
     qb: { name: `${t} QB`, status: t === "MIN" ? "Questionable" : null, injury: "Knee" },
-    stats: { record: "6-3", last3: "W W L", ppg: 27.1, ppg_rank: rank, off_epa: 0.12, off_epa_rank: rank, def_epa_rank: 5 },
+    stats: { record: "6-3", last3: "W W L", sos_record: "19-8", sos_pct_rank: 4,
+      sos_games: [{ opp: "KC", home: false, record: "7-2" }, { opp: "DET", home: true, record: "6-3" }, { opp: "DEN", home: false, record: "6-3" }],
+      ppg: 27.1, ppg_rank: rank, off_epa: 0.12, off_epa_rank: rank, def_epa_rank: 5 },
   });
   const fetchMock = mockApi({
     status: STATUS,
@@ -146,6 +148,8 @@ test("Moneyline view shows Vegas odds and team stats for every game this week", 
   expect(screen.getByText("39%")).toBeTruthy();
   expect(screen.getByText("No Vegas line yet for this game.")).toBeTruthy();
   expect(screen.getAllByText("Offense rank")).toHaveLength(2);
+  expect(screen.getAllByText("Recent schedule")).toHaveLength(2);
+  expect(screen.getAllByText("19-8")[0].getAttribute("title")).toBe("@ KC (7-2), vs DET (6-3), @ DEN (6-3)");
   expect(screen.getByText("MIN QB").parentElement.querySelector(".status-badge").textContent).toBe("Q");
   expect(screen.queryByLabelText("Game")).toBeNull(); // no single-game picker in this view
   expect(fetchMock.mock.calls.some(([u]) => String(u).startsWith("/api/moneyline"))).toBe(true);

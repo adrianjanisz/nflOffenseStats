@@ -13,6 +13,13 @@ const epa = (v) => (v == null ? "–" : `${v > 0 ? "+" : ""}${v.toFixed(2)}`);
 const ROWS = [
   { label: "Record", value: (s) => s.record ?? "–", rank: "win_pct_rank" },
   { label: "Last 3", value: (s) => s.last3 || "–" },
+  {
+    label: "Recent schedule",
+    value: (s) => s.sos_record ?? "–",
+    rank: "sos_pct_rank",
+    title: "Combined record this season of the last 3 opponents (not counting their games against this team). Rank 1 = hardest recent schedule in the NFL. Hover a team's number to see the opponents.",
+    cellTitle: (s) => (s.sos_games || []).map((g) => `${g.home ? "vs" : "@"} ${g.opp} (${g.record})`).join(", "),
+  },
   { label: "Points / game", value: (s) => num(s.ppg), rank: "ppg_rank" },
   { label: "Points allowed / game", value: (s) => num(s.pa_pg), rank: "pa_pg_rank" },
   {
@@ -115,13 +122,13 @@ function GameCard({ g }) {
           )}
           {ROWS.map((r) => (
             <tr key={r.label}>
-              <td className="left">
+              <td className="left" title={r.cellTitle?.(away.stats)}>
                 {r.value(away.stats)} {r.rank && <Rank rank={away.stats[r.rank]} />}
               </td>
               <td className="ml-label" title={r.title}>
                 {r.label}
               </td>
-              <td>
+              <td title={r.cellTitle?.(home.stats)}>
                 {r.rank && <Rank rank={home.stats[r.rank]} />} {r.value(home.stats)}
               </td>
             </tr>
@@ -148,8 +155,8 @@ export default function Moneyline({ season, week, reloadKey }) {
     <>
       <p className="hint">
         What Vegas says for every game this week: moneyline odds (decimal: total return per 1 staked) and the win chance
-        they imply (bookmaker's margin removed), with each team's key stats. Rank chips: 1 = best in the NFL (green), 32 = worst. Stats use games before
-        this week.
+        they imply (bookmaker's margin removed), with each team's key stats. Rank chips: 1 = best in the NFL (green), 32 = worst; for recent schedule, 1 = hardest.
+        Stats use games before this week.
       </p>
       <Status loading={loading && !data} error={error} />
       {data && (

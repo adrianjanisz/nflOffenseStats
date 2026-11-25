@@ -57,3 +57,25 @@ def test_starting_qb_comes_from_sleeper_depth_chart(client):
         assert qb["name"] == "New Starter" and qb["status"] == "Questionable" and qb["source"] == "Sleeper depth chart"
     finally:
         db.cursor().execute("DELETE FROM sleeper_status WHERE season = ?", [SEASON])
+
+
+def test_recent_schedule_uses_last_three_opponents_records():
+    """AAA's last 3 opponents went 5-1 against everyone else; their games against AAA don't count."""
+    import pandas as pd
+    games = [  # week, home, away, winner
+        (1, "AAA", "EEE", "AAA"),  # week 1 is outside AAA's last 3
+        (2, "BBB", "AAA", "BBB"), (3, "AAA", "CCC", "AAA"), (4, "DDD", "AAA", "AAA"),
+        (5, "BBB", "EEE", "BBB"), (6, "CCC", "EEE", "CCC"), (7, "BBB", "CCC", "BBB"), (8, "DDD", "EEE", "DDD"),
+    ]
+    rows = []
+    for week, home, away, win in games:
+        for team, opp in ((home, away), (away, home)):
+            rows.append({"week": week, "team": team, "opp": opp, "home": team == home, "res": "W" if team == win else "L"})
+    side = pd.DataFrame(rows).sort_values("week")
+    sos = moneyline._recent_schedule(side)
+    # BBB 2-0, CCC 1-1, DDD 1-0 (games vs AAA left out)
+    assert sos.loc["AAA", "sos_record"] == "4-1"
+    assert sos.loc["AAA", "sos_games"] == [{"opp": "BBB", "home": False, "record": "2-0"},
+                                           {"opp": "CCC", "home": True, "record": "1-1"},
+                                           {"opp": "DDD", "home": False, "record": "1-0"}]
+    assert sos.loc["AAA", "sos_pct"] == pytest.approx(0.8)
