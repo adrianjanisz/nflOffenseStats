@@ -74,6 +74,9 @@ def _tables(season: int, through: int) -> dict:
         t["targets"] = g["targets"].sum()
         t["rush_att"] = g["carries"].sum()      # official rushing totals (what box scores show)
         t["rush_yds"] = g["rushing_yards"].sum()
+        gq = pw[pw["position"] == "QB"].groupby(key)   # QB runs: designed runs and scrambles
+        t["qb_rush_att"] = gq["carries"].sum()
+        t["qb_rush_yds"] = gq["rushing_yards"].sum()
         for p in REC_POSITIONS:
             gp = pw[pw["position"] == p].groupby(key)
             t[f"rec_{p}"] = gp["receptions"].sum()
@@ -141,6 +144,7 @@ def _defense_sections(team: str, T: dict) -> dict:
                 L("rate of deep targets (15+ air yards) allowed", "deep_rate", fmt=pct, words=hl)]
 
     run = [L("rush yards per game allowed", "rush_yds"),
+           L("QB rush yards per game allowed", "qb_rush_yds"),
            L("yards per carry allowed", "ypc", fmt="{:.2f}", words=hl),
            L("rush success rate allowed", "rush_success", fmt=pct, words=hl),
            L("yards per carry allowed on inside runs", "ypc_inside", fmt="{:.2f}", words=hl),
@@ -168,22 +172,29 @@ def _qb_block(season: int, week: int, team: str, live: bool, T: dict) -> dict | 
         return None
     qbs = T["pw"][T["pw"]["position"] == "QB"].drop_duplicates("player_id")
     match = qbs[qbs["player_display_name"].map(name_key) == name_key(qb["name"])]
-    lines, attempts = [], 0
+    lines, rush_lines, attempts = [], [], 0
+    n = len(T["off"])
+
+    def vs_league(label, value, col, fmt="{:.1%}", words=("highest", "lowest")):
+        rank = int((T["off"][col] > value).sum()) + 1
+        return _line(label, value, rank, n, fmt=fmt, words=words)
+
     if not match.empty:
+        runs = T["pw"][T["pw"]["player_id"] == match.iloc[0]["player_id"]]
+        if runs["game_id"].nunique() >= 2:  # ranked against each team's QB rushing per game
+            g = runs["game_id"].nunique()
+            rush_lines.append(vs_league("QB rush yards per game", runs["rushing_yards"].sum() / g, "qb_rush_yds",
+                                   fmt="{:.1f}", words=("most", "fewest")))
+            rush_lines.append(vs_league("QB rush attempts per game", runs["carries"].sum() / g, "qb_rush_att",
+                                   fmt="{:.1f}", words=("most", "fewest")))
         throws = T["tgts"][T["tgts"]["passer_player_id"] == match.iloc[0]["player_id"]]
         attempts = len(throws)
         if attempts >= 30:
-            n = len(T["off"])
-
-            def vs_league(label, value, col):
-                rank = int((T["off"][col] > value).sum()) + 1
-                return _line(label, value, rank, n, fmt="{:.1%}", words=("highest", "lowest"))
-
             for p in REC_POSITIONS:
                 lines.append(vs_league(f"{p} target rate", (throws["pos"] == p).mean(), f"tgt_rate_{p}"))
             lines.append(vs_league("rate of throws over the middle", throws["middle"].mean(), "middle_rate"))
             lines.append(vs_league("rate of deep throws (15+ air yards)", throws["deep"].mean(), "deep_rate"))
-    return {**qb, "throws": attempts, "lines": [x for x in lines if x]}
+    return {**qb, "throws": attempts, "lines": [x for x in lines + rush_lines if x]}
 
 
 def _players(season: int, week: int, team: str, live: bool, T: dict) -> pd.DataFrame:
@@ -252,6 +263,10 @@ def _matchups(players: pd.DataFrame, opp: str, qb_name: str | None, T: dict) -> 
                 f"{p['pass_att_pg']:.1f} pass attempts a game. {opp} allows the {_rank_words(int(r['pass_yds']), n)} "
                 f"pass yards ({d['pass_yds']:.1f} a game) on the {_rank_words(int(r['pass_att']), n)} attempts "
                 f"({d['pass_att']:.1f}).")
+            add(order, p, pid, "Rushing yards", p["rush_yds_pg"], r["qb_rush_yds"],
+                f"{p['carries_pg']:.1f} rushes a game. {opp} allows the {_rank_words(int(r['qb_rush_yds']), n)} "
+                f"QB rush yards ({d['qb_rush_yds']:.1f} a game) on the {_rank_words(int(r['qb_rush_att']), n)} "
+                f"QB rush attempts ({d['qb_rush_att']:.1f}).")
             continue
         if pos == "RB" and p["carries_pg"] >= KEY_MIN["RB"]:
             add(order, p, pid, "Rushing yards", p["rush_yds_pg"], r["rush_yds"],

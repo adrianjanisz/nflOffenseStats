@@ -68,3 +68,21 @@ def test_lean_labels():
     assert lean("T1") == ["good"] and lean("T10") == ["good"]
     assert lean("T11") == ["average"] and lean("T22") == ["average"]
     assert lean("T23") == ["tough"] and lean("T32") == ["tough"]
+
+
+def test_qb_gets_passing_and_rushing_rows():
+    """The starting QB is rated on rushing yards too, against the QB rush yards each defense allows."""
+    import pandas as pd
+    teams = [f"T{i}" for i in range(1, 33)]
+    cols = ["pass_yds", "pass_att", "qb_rush_yds", "qb_rush_att"]
+    league = pd.DataFrame({c: [300.0 - i for i in range(32)] for c in cols}, index=teams)
+    ranks = pd.DataFrame({"pass_yds": [32] * 32, "pass_att": [32] * 32,
+                          "qb_rush_yds": range(1, 33), "qb_rush_att": range(1, 33)}, index=teams)
+    T = {"def": league, "def_rank": ranks}
+    qb = pd.DataFrame({"player_name": ["Run Qb"], "position": ["QB"], "status": [None], "injury": [None],
+                       "carries_pg": [8.0], "rush_yds_pg": [45.0], "targets_pg": [0.0], "receptions_pg": [0.0],
+                       "rec_yds_pg": [0.0], "pass_att_pg": [30.0], "pass_yds_pg": [220.0], "middle_rate": [None],
+                       "deep_rate": [None]}, index=["QB9"])
+    rows = props._matchups(qb, "T3", "Run Qb", T)
+    assert [(m["stat"], m["lean"]) for m in rows] == [("Passing yards", "tough"), ("Rushing yards", "good")]
+    assert rows[1]["avg"] == 45.0 and rows[1]["reason"].startswith("8.0 rushes a game. T3 allows the 3rd most QB rush yards")
