@@ -25,6 +25,12 @@ GOOD_RANK, TOUGH_RANK = 10, 23      # top 10 most allowed = good matchup; bottom
 # each with at least this much per game. A stat is shown when the role is real enough for it.
 KEY_MIN = {"RB": 5.0, "WR": 2.5, "TE": 2.0}
 MIN_TARGETS = {"WR": 2.5, "TE": 2.0, "RB": 2.5}
+UNDER_RANK = TOUGH_RANK             # Best Unders: same "Tough" as Player Props (bottom 10 in allowing that stat)
+# ...and the player averages enough of it for a line to be worth betting (no unders on 2 rush yards a game).
+# QB rushing isn't listed: in the backtest those picks went under no more often than any other stat (scrambles).
+UNDER_MIN_AVG = {("QB", "Passing yards"): 150, ("RB", "Rushing yards"): 40,
+                 ("RB", "Receiving yards"): 15, ("WR", "Receiving yards"): 35, ("TE", "Receiving yards"): 30,
+                 ("WR", "Receptions"): 3, ("TE", "Receptions"): 3}
 
 
 def _ordinal(n: int) -> str:
@@ -247,29 +253,36 @@ def _matchups(players: pd.DataFrame, opp: str, qb_name: str | None, T: dict) -> 
     d, r, n = T["def"].loc[opp], T["def_rank"].loc[opp], len(T["def"])
     out = []
 
-    def add(order, p, pid, stat, avg, rank, reason, extra=""):
+    def add(order, p, pid, stat, avg, col, reason, extra=""):
+        rank = r[col]
         if pd.isna(rank) or pd.isna(avg):
             return
         rank = int(rank)
         lean = "good" if rank <= GOOD_RANK else "tough" if rank >= TOUGH_RANK - (32 - n) else "average"
+        mean, sd = T["def"][col].mean(), T["def"][col].std()
         out.append({"player_id": pid, "player_name": p["player_name"], "position": p["position"],
                     "status": p["status"], "injury": p["injury"], "stat": stat, "avg": round(float(avg), 1),
-                    "lean": lean, "def_rank": rank, "reason": reason + extra, "order": order})
+                    "lean": lean, "def_rank": rank, "reason": reason + extra, "order": order,
+                    # what the defense allows of this stat per game, and the NFL average
+                    "def_allows": round(float(d[col]), 1), "league_avg": round(float(mean), 1),
+                    # how unusual the defense is for this stat: standard deviations from the NFL average
+                    # (comparable across stats, unlike a percentage: QB rushing varies far more than pass yards)
+                    "def_z": round(float((d[col] - mean) / sd), 2) if sd > 0 else None})
 
     for order, (pid, p) in enumerate(key.iterrows()):
         pos = p["position"]
         if pos == "QB":
-            add(order, p, pid, "Passing yards", p["pass_yds_pg"], r["pass_yds"],
+            add(order, p, pid, "Passing yards", p["pass_yds_pg"], "pass_yds",
                 f"{p['pass_att_pg']:.1f} pass attempts a game. {opp} allows the {_rank_words(int(r['pass_yds']), n)} "
                 f"pass yards ({d['pass_yds']:.1f} a game) on the {_rank_words(int(r['pass_att']), n)} attempts "
                 f"({d['pass_att']:.1f}).")
-            add(order, p, pid, "Rushing yards", p["rush_yds_pg"], r["qb_rush_yds"],
+            add(order, p, pid, "Rushing yards", p["rush_yds_pg"], "qb_rush_yds",
                 f"{p['carries_pg']:.1f} rushes a game. {opp} allows the {_rank_words(int(r['qb_rush_yds']), n)} "
                 f"QB rush yards ({d['qb_rush_yds']:.1f} a game) on the {_rank_words(int(r['qb_rush_att']), n)} "
                 f"QB rush attempts ({d['qb_rush_att']:.1f}).")
             continue
         if pos == "RB" and p["carries_pg"] >= KEY_MIN["RB"]:
-            add(order, p, pid, "Rushing yards", p["rush_yds_pg"], r["rush_yds"],
+            add(order, p, pid, "Rushing yards", p["rush_yds_pg"], "rush_yds",
                 f"{p['carries_pg']:.1f} carries a game. {opp} allows the {_rank_words(int(r['rush_yds']), n)} rush "
                 f"yards ({d['rush_yds']:.1f} a game) and the {_rank_words(int(r['ypc']), n, 'highest', 'lowest')} "
                 f"yards per carry ({d['ypc']:.2f}).")
@@ -282,11 +295,11 @@ def _matchups(players: pd.DataFrame, opp: str, qb_name: str | None, T: dict) -> 
                 extra += (f" {p['deep_rate']:.0%} of his targets are deep, where {opp} allows the "
                           f"{_rank_words(int(r['deep_rate']), n, 'highest', 'lowest')} rate.")
             base = f"{p['targets_pg']:.1f} targets a game. {opp} allows the "
-            add(order, p, pid, "Receiving yards", p["rec_yds_pg"], r[f"rec_yds_{pos}"],
+            add(order, p, pid, "Receiving yards", p["rec_yds_pg"], f"rec_yds_{pos}",
                 base + f"{_rank_words(int(r[f'rec_yds_{pos}']), n)} {pos} receiving yards "
                 f"({d[f'rec_yds_{pos}']:.1f} a game).", extra)
             if pos != "RB":
-                add(order, p, pid, "Receptions", p["receptions_pg"], r[f"rec_{pos}"],
+                add(order, p, pid, "Receptions", p["receptions_pg"], f"rec_{pos}",
                     base + f"{_rank_words(int(r[f'rec_{pos}']), n)} {pos} receptions ({d[f'rec_{pos}']:.1f} a game).")
     out.sort(key=lambda m: m["order"])  # player by player: QB, RBs, WRs, TE
     return out
@@ -366,4 +379,54 @@ def _game_props(season: int, week: int, game_id: str | None = None) -> dict:
             "notes": _notes(oteam, dteam, rest.get(oteam), T),
             "matchups": _matchups(players, dteam, qb["name"] if qb else None, T),
         })
+    return result
+
+
+def best_unders(season: int, week: int) -> dict:
+    return _json_safe(_best_unders(season, week))
+
+
+def _is_under(m: dict, n_teams: int = 32) -> bool:
+    """A Best Unders pick: the defense is one of the 10 stingiest for this stat and the player averages enough of it."""
+    return (m["def_rank"] >= UNDER_RANK - (32 - n_teams)
+            and m["avg"] >= UNDER_MIN_AVG.get((m["position"], m["stat"]), float("inf")))
+
+
+def _week_matchups(season: int, week: int, games: list[dict], T: dict, live: bool) -> list[dict]:
+    """Every key-player matchup row for these games (both offenses), with the game it belongs to."""
+    rows = []
+    for g in games:
+        for oteam, dteam, home in ((g["away_team"], g["home_team"], False), (g["home_team"], g["away_team"], True)):
+            if dteam not in T["def"].index or oteam not in T["off"].index:
+                continue
+            qb = moneyline._starting_qb(season, week, oteam, live)
+            players = _players(season, week, oteam, live, T)
+            for m in _matchups(players, dteam, qb["name"] if qb else None, T):
+                gap = (m["def_allows"] - m["league_avg"]) / m["league_avg"] if m["league_avg"] else None
+                rows.append({**m, "team": oteam, "opp": dteam, "home": home, "game_id": g["game_id"],
+                             "gameday": g["gameday"], "gametime": g["gametime"], "vs_avg": gap})
+    return rows
+
+
+def _best_unders(season: int, week: int) -> dict:
+    """Every key player this week with a Tough matchup for one of his stats: the defense is one of the 10 stingiest
+    in the NFL for that specific stat (for receiving: against his position), however good it is overall.
+
+    Only stats the player averages a real amount of (UNDER_MIN_AVG). Games already played are left out.
+    Sorted by how far below the NFL average the defense holds that stat (vs_avg). In the backtest this did a bit
+    better than sorting by standard deviations (def_z): top 10 a week went under 68.6% vs 64.9%.
+
+    Backtest (backtest_unders.py, 2025 and 2026 weeks 5+, the player's own average standing in for the line): picks
+    finished under it 62.1% of the time (n=1442) vs 56.6% for every other key-player stat (n=3309). Bottom-5 alone:
+    66.3% (n=733).
+    """
+    games = [g for g in games_for_week(season, week) if g["home_score"] is None]
+    result = {"season": season, "week": week, "games": len(games), "under_rank": UNDER_RANK, "players": []}
+    if not games or week - 1 < 1:
+        return result
+    T = _tables(season, week - 1)
+    live = week == matchups.current_week(season)[0]
+    rows = _week_matchups(season, week, games, T, live)
+    result["players"] = sorted((m for m in rows if _is_under(m, len(T["def"]))),
+                               key=lambda m: (m["vs_avg"] if m["vs_avg"] is not None else 0, -m["def_rank"]))
     return result

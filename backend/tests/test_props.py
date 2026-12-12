@@ -86,3 +86,35 @@ def test_qb_gets_passing_and_rushing_rows():
     rows = props._matchups(qb, "T3", "Run Qb", T)
     assert [(m["stat"], m["lean"]) for m in rows] == [("Passing yards", "tough"), ("Rushing yards", "good")]
     assert rows[1]["avg"] == 45.0 and rows[1]["reason"].startswith("8.0 rushes a game. T3 allows the 3rd most QB rush yards")
+
+
+def test_best_unders(client):
+    """Every unplayed game this week; only stats the player averages a real amount of (2-team league: every rank is
+    in the bottom 10). AAA's RB1 runs for 100 a game but has only 10 receiving yards, so no receiving under for him."""
+    body = client.get("/api/props/unders", params={"season": SEASON, "week": 2}).json()
+    assert body["games"] == 1
+    rows = {(m["player_id"], m["stat"]) for m in body["players"]}
+    assert ("RB1", "Rushing yards") in rows and ("RB1", "Receiving yards") not in rows
+    assert ("NEW1", "Receiving yards") in rows and ("NEW1", "Receptions") in rows
+    assert not {pid for pid, _ in rows} & {"WR1", "RB2"}    # out / on IR
+    rb1 = next(m for m in body["players"] if m["player_id"] == "RB1")
+    assert (rb1["team"], rb1["opp"], rb1["home"], rb1["game_id"]) == ("AAA", "BBB", False, "G2")
+    assert {"def_allows", "league_avg", "vs_avg", "def_rank", "reason"} <= rb1.keys()
+    gaps = [m["vs_avg"] for m in body["players"]]
+    assert gaps == sorted(gaps)                               # furthest below the NFL average first
+
+
+def test_best_unders_skips_played_games(client):
+    body = client.get("/api/props/unders", params={"season": SEASON, "week": 1}).json()
+    assert body["games"] == 0 and body["players"] == []
+
+
+def test_is_under():
+    row = {"position": "RB", "stat": "Rushing yards", "avg": 60.0, "def_rank": 23}
+    assert props._is_under(row)                                         # 10th stingiest: Tough, like Player Props
+    assert not props._is_under({**row, "def_rank": 22})                 # 11th stingiest: Average
+    assert not props._is_under({**row, "avg": 39.9})                    # too little volume for a line
+    assert not props._is_under({**row, "stat": "Receptions"})           # no RB receptions rows
+    qb_run = {"position": "QB", "stat": "Rushing yards", "avg": 40.0, "def_rank": 32}
+    assert not props._is_under(qb_run)                                  # QB rushing: didn't hold up in the backtest
+    assert props._is_under({**qb_run, "stat": "Passing yards", "avg": 230.0})

@@ -151,3 +151,10 @@ def get_props(season: int = config.DEFAULT_SEASON, week: int | None = None, game
     """Matchup breakdown for one game: what each defense allows, QB and run tendencies, and player matchups."""
     week = week or matchups.current_week(season)[0]
     return props.game_props(season, week, game_id)
+
+
+@app.get("/api/props/unders")
+def get_best_unders(season: int = config.DEFAULT_SEASON, week: int | None = None):
+    """Key players this week with a Tough matchup: the defense is one of the 10 stingiest for that specific stat."""
+    week = week or matchups.current_week(season)[0]
+    return props.best_unders(season, week)

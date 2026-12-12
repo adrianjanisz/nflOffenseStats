@@ -216,3 +216,37 @@ test("Player Props view shows each defense's breakdown and player matchups for o
   expect(screen.getByLabelText("Game")).toBeTruthy(); // one game at a time
   expect(fetchMock.mock.calls.some(([u]) => String(u).startsWith("/api/props"))).toBe(true);
 });
+
+test("Best Unders lists players with a Tough matchup for a stat, one card per player", async () => {
+  const row = (id, name, pos, stat, vs, rank) => ({
+    player_id: id, player_name: name, position: pos, status: null, injury: null, stat, avg: 69.8, lean: "tough",
+    def_rank: rank, reason: `${stat}: SF allows very little.`, def_allows: 82.0, league_avg: 113.0, vs_avg: vs,
+    team: "LA", opp: "SF", home: false, game_id: "g1", gameday: "2026-12-13", gametime: "16:25",
+  });
+  mockApi({
+    status: STATUS,
+    headtohead: h2hPayload(),
+    "props/unders": { season: 2026, week: 10, games: 12, under_rank: 23, players: [
+      row("c1", "Blake Corum", "RB", "Rushing yards", -0.27, 31),
+      row("q1", "Matthew Stafford", "QB", "Passing yards", -0.11, 28),
+      row("c1", "Blake Corum", "RB", "Receiving yards", -0.05, 29),
+    ] },
+  });
+  render(<App />);
+  await screen.findByText("BUF", { selector: ".gh-abbr" });
+
+  fireEvent.click(screen.getByRole("button", { name: "Best Unders" }));
+  expect(await screen.findByText("2 players · 3 stats")).toBeTruthy();
+  const corum = screen.getByText("Blake Corum").closest(".bu-card");
+  expect(within(corum).getByText("Rushing yards")).toBeTruthy();
+  expect(within(corum).getByText("Receiving yards")).toBeTruthy();   // both of his stats on one card
+  expect(within(corum).getByText("-27%")).toBeTruthy();
+  expect(within(corum).getByText("#31").getAttribute("title")).toMatch(/ranks 31 of 32 in rushing yards allowed/);
+  expect(within(corum).getByText(/LA @ SF/)).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "QB" }));
+  expect(screen.queryByText("Blake Corum")).toBeNull();
+  expect(screen.getByText("Matthew Stafford")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "TE" }));
+  expect(screen.getByText("No tough matchups for TEs this week.")).toBeTruthy();
+});
