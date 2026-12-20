@@ -109,12 +109,33 @@ def test_best_unders_skips_played_games(client):
     assert body["games"] == 0 and body["players"] == []
 
 
-def test_is_under():
-    row = {"position": "RB", "stat": "Rushing yards", "avg": 60.0, "def_rank": 23}
-    assert props._is_under(row)                                         # 10th stingiest: Tough, like Player Props
-    assert not props._is_under({**row, "def_rank": 22})                 # 11th stingiest: Average
-    assert not props._is_under({**row, "avg": 39.9})                    # too little volume for a line
-    assert not props._is_under({**row, "stat": "Receptions"})           # no RB receptions rows
-    qb_run = {"position": "QB", "stat": "Rushing yards", "avg": 40.0, "def_rank": 32}
-    assert not props._is_under(qb_run)                                  # QB rushing: didn't hold up in the backtest
-    assert props._is_under({**qb_run, "stat": "Passing yards", "avg": 230.0})
+def test_best_overs(client):
+    """Same players and rules as Best Unders, sorted the other way: furthest above the NFL average first."""
+    body = client.get("/api/props/overs", params={"season": SEASON, "week": 2}).json()
+    assert body["side"] == "over" and body["games"] == 1
+    # 2-team league: every rank is in the top 10 too, so the same eligible rows are listed
+    rows = {(m["player_id"], m["stat"]) for m in body["players"]}
+    assert ("RB1", "Rushing yards") in rows and ("RB1", "Receiving yards") not in rows
+    gaps = [m["vs_avg"] for m in body["players"]]
+    assert gaps == sorted(gaps, reverse=True)
+
+
+def test_is_pick():
+    """Unders: Tough (#23-32), overs: Good (#1-10), like Player Props; enough volume; never QB rushing."""
+    row = {"position": "RB", "stat": "Rushing yards", "avg": 60.0}
+    assert props._is_pick({**row, "def_rank": 23}, "under")            # 10th stingiest: Tough
+    assert not props._is_pick({**row, "def_rank": 22}, "under")        # 11th: Average
+    assert props._is_pick({**row, "def_rank": 10}, "over")             # allows the 10th most: Good
+    assert not props._is_pick({**row, "def_rank": 11}, "over")
+    assert not props._is_pick({**row, "def_rank": 23}, "over") and not props._is_pick({**row, "def_rank": 10}, "under")
+    assert not props._is_pick({**row, "def_rank": 32, "avg": 39.9}, "under")     # too little volume for a line
+    assert not props._is_pick({**row, "def_rank": 32, "stat": "Receptions"}, "under")  # no RB receptions rows
+    qb_run = {"position": "QB", "stat": "Rushing yards", "avg": 40.0}
+    assert not props._is_pick({**qb_run, "def_rank": 32}, "under")     # QB rushing: didn't hold up in the backtest
+    assert not props._is_pick({**qb_run, "def_rank": 1}, "over")
+    assert props._is_pick({**qb_run, "stat": "Passing yards", "avg": 230.0, "def_rank": 1}, "over")
+
+
+def test_best_props_rejects_unknown_side():
+    with pytest.raises(ValueError):
+        props.best_props(SEASON, 2, "sideways")

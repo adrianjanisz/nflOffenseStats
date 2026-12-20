@@ -157,4 +157,11 @@ def get_props(season: int = config.DEFAULT_SEASON, week: int | None = None, game
 def get_best_unders(season: int = config.DEFAULT_SEASON, week: int | None = None):
     """Key players this week with a Tough matchup: the defense is one of the 10 stingiest for that specific stat."""
     week = week or matchups.current_week(season)[0]
-    return props.best_unders(season, week)
+    return props.best_props(season, week, "under")
+
+
+@app.get("/api/props/overs")
+def get_best_overs(season: int = config.DEFAULT_SEASON, week: int | None = None):
+    """Key players this week with a Good matchup: the defense is one of the 10 that allow the most of that stat."""
+    week = week or matchups.current_week(season)[0]
+    return props.best_props(season, week, "over")

@@ -250,3 +250,22 @@ test("Best Unders lists players with a Tough matchup for a stat, one card per pl
   fireEvent.click(screen.getByRole("button", { name: "TE" }));
   expect(screen.getByText("No tough matchups for TEs this week.")).toBeTruthy();
 });
+
+test("Best Overs shows Good matchups the same way, in green, with the percentage above average", async () => {
+  const row = { player_id: "n1", player_name: "Puka Nacua", position: "WR", status: null, injury: null,
+    stat: "Receiving yards", avg: 88.0, lean: "good", def_rank: 2, reason: "9.1 targets a game.",
+    def_allows: 190.2, league_avg: 148.3, vs_avg: 0.283, team: "LA", opp: "ARI", home: true, game_id: "g2",
+    gameday: "2026-12-13", gametime: "16:05" };
+  mockApi({ status: STATUS, headtohead: h2hPayload(), "props/overs": { season: 2026, week: 10, side: "over", games: 12, players: [row] } });
+  render(<App />);
+  await screen.findByText("BUF", { selector: ".gh-abbr" });
+
+  fireEvent.click(screen.getByRole("button", { name: "Best Overs" }));
+  const card = (await screen.findByText("Puka Nacua")).closest(".bu-card");
+  expect(card.closest(".bu-over")).toBeTruthy();
+  expect(within(card).getByText("+28%")).toBeTruthy();
+  expect(within(card).getByText(/LA vs ARI/)).toBeTruthy();
+  expect(screen.getByText(/10 in the NFL that allow the most of that specific stat/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "TE" }));
+  expect(screen.getByText("No good matchups for TEs this week.")).toBeTruthy();
+});

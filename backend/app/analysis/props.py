@@ -25,12 +25,14 @@ GOOD_RANK, TOUGH_RANK = 10, 23      # top 10 most allowed = good matchup; bottom
 # each with at least this much per game. A stat is shown when the role is real enough for it.
 KEY_MIN = {"RB": 5.0, "WR": 2.5, "TE": 2.0}
 MIN_TARGETS = {"WR": 2.5, "TE": 2.0, "RB": 2.5}
-UNDER_RANK = TOUGH_RANK             # Best Unders: same "Tough" as Player Props (bottom 10 in allowing that stat)
-# ...and the player averages enough of it for a line to be worth betting (no unders on 2 rush yards a game).
-# QB rushing isn't listed: in the backtest those picks went under no more often than any other stat (scrambles).
-UNDER_MIN_AVG = {("QB", "Passing yards"): 150, ("RB", "Rushing yards"): 40,
-                 ("RB", "Receiving yards"): 15, ("WR", "Receiving yards"): 35, ("TE", "Receiving yards"): 30,
-                 ("WR", "Receptions"): 3, ("TE", "Receptions"): 3}
+# Best Unders / Best Overs: the same Tough / Good as Player Props (the 10 defenses allowing the least / most of
+# that stat), and the player averages enough of it for a line to be worth betting (no unders on 2 rush yards a game).
+PICK_MIN_AVG = {("QB", "Passing yards"): 150, ("QB", "Rushing yards"): 15, ("RB", "Rushing yards"): 40,
+                ("RB", "Receiving yards"): 15, ("WR", "Receiving yards"): 35, ("TE", "Receiving yards"): 30,
+                ("WR", "Receptions"): 3, ("TE", "Receptions"): 3}
+# Left out after the backtest (backtest_props.py): QB rushing picks did no better than other stats as unders
+# (58%) and much worse as overs (27% went over): a few long scrambles inflate the average.
+PICK_SKIP = {"under": {("QB", "Rushing yards")}, "over": {("QB", "Rushing yards")}}
 
 
 def _ordinal(n: int) -> str:
@@ -382,14 +384,17 @@ def _game_props(season: int, week: int, game_id: str | None = None) -> dict:
     return result
 
 
-def best_unders(season: int, week: int) -> dict:
-    return _json_safe(_best_unders(season, week))
+def best_props(season: int, week: int, side: str) -> dict:
+    return _json_safe(_best_props(season, week, side))
 
 
-def _is_under(m: dict, n_teams: int = 32) -> bool:
-    """A Best Unders pick: the defense is one of the 10 stingiest for this stat and the player averages enough of it."""
-    return (m["def_rank"] >= UNDER_RANK - (32 - n_teams)
-            and m["avg"] >= UNDER_MIN_AVG.get((m["position"], m["stat"]), float("inf")))
+def _is_pick(m: dict, side: str, n_teams: int = 32) -> bool:
+    """A Best Unders ("under") or Best Overs ("over") pick: the defense is one of the 10 that allow the least
+    (under) or most (over) of this stat, and the player averages enough of it for a line."""
+    key = (m["position"], m["stat"])
+    if key in PICK_SKIP[side] or m["avg"] < PICK_MIN_AVG.get(key, float("inf")):
+        return False
+    return m["def_rank"] >= TOUGH_RANK - (32 - n_teams) if side == "under" else m["def_rank"] <= GOOD_RANK
 
 
 def _week_matchups(season: int, week: int, games: list[dict], T: dict, live: bool) -> list[dict]:
@@ -408,25 +413,29 @@ def _week_matchups(season: int, week: int, games: list[dict], T: dict, live: boo
     return rows
 
 
-def _best_unders(season: int, week: int) -> dict:
-    """Every key player this week with a Tough matchup for one of his stats: the defense is one of the 10 stingiest
-    in the NFL for that specific stat (for receiving: against his position), however good it is overall.
+def _best_props(season: int, week: int, side: str) -> dict:
+    """Every key player this week with a Tough (side="under") or Good (side="over") matchup for one of his stats,
+    the same ratings as Player Props: the defense is one of the 10 in the NFL that allow the least / most of that
+    specific stat (for receiving: against his position), however good it is overall.
 
-    Only stats the player averages a real amount of (UNDER_MIN_AVG). Games already played are left out.
-    Sorted by how far below the NFL average the defense holds that stat (vs_avg). In the backtest this did a bit
-    better than sorting by standard deviations (def_z): top 10 a week went under 68.6% vs 64.9%.
+    Only stats the player averages a real amount of (PICK_MIN_AVG). Games already played are left out. Sorted by how
+    far below / above the NFL average the defense is for that stat (vs_avg); in the unders backtest this beat
+    sorting by standard deviations (def_z): top 10 a week went under 68.6% vs 64.9%.
 
-    Backtest (backtest_unders.py, 2025 and 2026 weeks 5+, the player's own average standing in for the line): picks
-    finished under it 62.1% of the time (n=1442) vs 56.6% for every other key-player stat (n=3309). Bottom-5 alone:
-    66.3% (n=733).
+    Backtest (backtest_props.py, 2025 and 2026 weeks 5+, the player's own average standing in for the line):
+    unders went under 62.1% of the time (n=1442) vs 56.6% for every other key-player stat; overs went over 44.0%
+    (n=1527) vs 39.2%. Most stats finish under the player's average (big games pull it up), hence under 50%.
     """
+    if side not in PICK_SKIP:
+        raise ValueError(f"side must be 'under' or 'over', not {side!r}")
     games = [g for g in games_for_week(season, week) if g["home_score"] is None]
-    result = {"season": season, "week": week, "games": len(games), "under_rank": UNDER_RANK, "players": []}
+    result = {"season": season, "week": week, "side": side, "games": len(games), "players": []}
     if not games or week - 1 < 1:
         return result
     T = _tables(season, week - 1)
     live = week == matchups.current_week(season)[0]
     rows = _week_matchups(season, week, games, T, live)
-    result["players"] = sorted((m for m in rows if _is_under(m, len(T["def"]))),
-                               key=lambda m: (m["vs_avg"] if m["vs_avg"] is not None else 0, -m["def_rank"]))
+    sign = 1 if side == "under" else -1   # unders: furthest below average first; overs: furthest above
+    result["players"] = sorted((m for m in rows if _is_pick(m, side, len(T["def"]))),
+                               key=lambda m: (sign * (m["vs_avg"] or 0), sign * -m["def_rank"]))
     return result

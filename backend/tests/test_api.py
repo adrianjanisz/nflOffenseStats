@@ -13,6 +13,7 @@ ROUTES = [
     "/api/moneyline?week=2",
     "/api/props?week=2",
     "/api/props/unders?week=2",
+    "/api/props/overs?week=2",
     "/api/headtohead?week=2",
     "/api/headtohead?week=2&game_id=G2&last_n=1",
     "/api/fpa/weekly?pos=WR",
