@@ -27,6 +27,7 @@ KEY_MIN = {"RB": 5.0, "WR": 2.5, "TE": 2.0}
 MIN_TARGETS = {"WR": 2.5, "TE": 2.0, "RB": 2.5}
 # Best Unders / Best Overs: the same Tough / Good as Player Props (the 10 defenses allowing the least / most of
 # that stat), and the player averages enough of it for a line to be worth betting (no unders on 2 rush yards a game).
+# Stats not listed here (RB receptions) are only in Player Props.
 PICK_MIN_AVG = {("QB", "Passing yards"): 150, ("QB", "Rushing yards"): 15, ("RB", "Rushing yards"): 40,
                 ("RB", "Receiving yards"): 15, ("WR", "Receiving yards"): 35, ("TE", "Receiving yards"): 30,
                 ("WR", "Receptions"): 3, ("TE", "Receptions"): 3}
@@ -300,9 +301,8 @@ def _matchups(players: pd.DataFrame, opp: str, qb_name: str | None, T: dict) -> 
             add(order, p, pid, "Receiving yards", p["rec_yds_pg"], f"rec_yds_{pos}",
                 base + f"{_rank_words(int(r[f'rec_yds_{pos}']), n)} {pos} receiving yards "
                 f"({d[f'rec_yds_{pos}']:.1f} a game).", extra)
-            if pos != "RB":
-                add(order, p, pid, "Receptions", p["receptions_pg"], f"rec_{pos}",
-                    base + f"{_rank_words(int(r[f'rec_{pos}']), n)} {pos} receptions ({d[f'rec_{pos}']:.1f} a game).")
+            add(order, p, pid, "Receptions", p["receptions_pg"], f"rec_{pos}",
+                base + f"{_rank_words(int(r[f'rec_{pos}']), n)} {pos} receptions ({d[f'rec_{pos}']:.1f} a game).")
     out.sort(key=lambda m: m["order"])  # player by player: QB, RBs, WRs, TE
     return out
 

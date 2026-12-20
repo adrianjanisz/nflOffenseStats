@@ -46,8 +46,10 @@ def test_key_players_always_listed(client):
     body = client.get("/api/props", params={"season": SEASON, "week": 2, "game_id": "G2"}).json()
     aaa = next(s for s in body["sides"] if s["offense"] == "AAA")["matchups"]
     rows = {(m["player_id"], m["stat"]) for m in aaa}
-    assert ("RB1", "Rushing yards") in rows and ("RB1", "Receiving yards") in rows
+    assert {("RB1", "Rushing yards"), ("RB1", "Receiving yards"), ("RB1", "Receptions")} <= rows
     assert ("NEW1", "Receiving yards") in rows and ("NEW1", "Receptions") in rows
+    catches = next(m for m in aaa if (m["player_id"], m["stat"]) == ("RB1", "Receptions"))
+    assert "RB receptions" in catches["reason"]      # rated against what the defense allows to RBs, not WRs
     order = [m["player_id"] for m in aaa]
     assert order.index("RB1") < order.index("NEW1")  # RBs before WRs, each player's rows together
 
@@ -129,7 +131,7 @@ def test_is_pick():
     assert not props._is_pick({**row, "def_rank": 11}, "over")
     assert not props._is_pick({**row, "def_rank": 23}, "over") and not props._is_pick({**row, "def_rank": 10}, "under")
     assert not props._is_pick({**row, "def_rank": 32, "avg": 39.9}, "under")     # too little volume for a line
-    assert not props._is_pick({**row, "def_rank": 32, "stat": "Receptions"}, "under")  # no RB receptions rows
+    assert not props._is_pick({**row, "def_rank": 32, "stat": "Receptions"}, "under")  # Player Props only
     qb_run = {"position": "QB", "stat": "Rushing yards", "avg": 40.0}
     assert not props._is_pick({**qb_run, "def_rank": 32}, "under")     # QB rushing: didn't hold up in the backtest
     assert not props._is_pick({**qb_run, "def_rank": 1}, "over")
